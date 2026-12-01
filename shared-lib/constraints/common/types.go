@@ -41,4 +41,5 @@ type CapacityEligibilityCheckerIface interface {
 	HasEnoughMemory(mem *clModels.DeploymentMemoryRequirement) (bool, error)
 	HasEnoughStorage(storage *string) (bool, error)
 	CheckEligibility(checks *clModels.CapacityRequirements) (bool, string, error)
+	CheckEligibilityWithUsage(checks, allocated *clModels.CapacityRequirements) (bool, string, error)
 }
