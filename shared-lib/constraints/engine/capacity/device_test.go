@@ -43,9 +43,9 @@ func makeDevice(cpus *[]deviceCPU, memory, storage *string) clModels.DeviceCapab
 	return d
 }
 
-// ── HasEnoughCpu ─────────────────────────────────────────────────────────────
+// ── CPU Eligibility ──────────────────────────────────────────────────────────
 
-func TestHasEnoughCpu(t *testing.T) {
+func TestCheckEligibility_CPU(t *testing.T) {
 	amd64 := clModels.DeviceCapabilitiesManifestPropertiesCpusArchitectureAmd64
 	arm64 := clModels.DeviceCapabilitiesManifestPropertiesCpusArchitectureArm64
 	isolatedDev := clModels.DeviceCapabilitiesManifestPropertiesCpusTypeIsolated
@@ -181,7 +181,9 @@ func TestHasEnoughCpu(t *testing.T) {
 			}
 			d := makeDevice(deviceCPUs, nil, nil)
 			checker := mustNew(t, d)
-			assert.Equal(t, tc.want, checker.HasEnoughCpu(tc.reqs))
+			ok, _, err := checker.CheckEligibility(&clModels.CapacityRequirements{Cpu: &tc.reqs})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, ok)
 		})
 	}
 }
@@ -195,9 +197,9 @@ func TestNew_InvalidDeviceCPUs(t *testing.T) {
 	}
 }
 
-// ── HasEnoughCache ───────────────────────────────────────────────────────────
+// ── Cache Eligibility ────────────────────────────────────────────────────────
 
-func TestHasEnoughCache(t *testing.T) {
+func TestCheckEligibility_Cache(t *testing.T) {
 	type deviceCache = struct {
 		AllocationTypes []clModels.DeviceCapabilitiesManifestPropertiesCacheAllocationTypes `json:"allocationTypes"`
 		Level           clModels.DeviceCapabilitiesManifestPropertiesCacheLevel             `json:"level"`
@@ -343,7 +345,7 @@ func TestHasEnoughCache(t *testing.T) {
 			d := makeDevice(nil, nil, nil)
 			d.Properties.Cache = tc.deviceCaches
 			checker := mustNew(t, d)
-			ok, err := checker.HasEnoughCache(tc.reqs)
+			ok, _, err := checker.CheckEligibility(&clModels.CapacityRequirements{Cache: tc.reqs})
 			if tc.wantErr {
 				require.Error(t, err)
 			} else {
@@ -371,9 +373,9 @@ func TestNew_InvalidDeviceCache(t *testing.T) {
 	}
 }
 
-// ── HasEnoughMemory ──────────────────────────────────────────────────────────
+// ── Memory Eligibility ───────────────────────────────────────────────────────
 
-func TestHasEnoughMemory(t *testing.T) {
+func TestCheckEligibility_Memory(t *testing.T) {
 	tests := []struct {
 		name         string
 		deviceMemory *string
@@ -430,13 +432,6 @@ func TestHasEnoughMemory(t *testing.T) {
 			wantOk:       false,
 			wantErr:      true,
 		},
-		{
-			name:         "invalid device quantity returns error",
-			deviceMemory: pointers.Ptr("bad-value"),
-			required:     pointers.Ptr("4Gi"),
-			wantOk:       false,
-			wantErr:      true,
-		},
 	}
 
 	for _, tc := range tests {
@@ -447,7 +442,7 @@ func TestHasEnoughMemory(t *testing.T) {
 			if tc.required != nil {
 				required = &clModels.DeploymentMemoryRequirement{Size: *tc.required}
 			}
-			ok, err := checker.HasEnoughMemory(required)
+			ok, _, err := checker.CheckEligibility(&clModels.CapacityRequirements{Memory: required})
 			if tc.wantErr {
 				require.Error(t, err)
 			} else {
@@ -458,9 +453,16 @@ func TestHasEnoughMemory(t *testing.T) {
 	}
 }
 
-// ── HasEnoughStorage ─────────────────────────────────────────────────────────
+func TestNew_InvalidDeviceMemory(t *testing.T) {
+	d := makeDevice(nil, pointers.Ptr("bad-value"), nil)
+	checker, err := New(d)
+	require.Error(t, err)
+	assert.Nil(t, checker)
+}
 
-func TestHasEnoughStorage(t *testing.T) {
+// ── Storage Eligibility ──────────────────────────────────────────────────────
+
+func TestCheckEligibility_Storage(t *testing.T) {
 	tests := []struct {
 		name          string
 		deviceStorage *string
@@ -517,20 +519,13 @@ func TestHasEnoughStorage(t *testing.T) {
 			wantOk:        false,
 			wantErr:       true,
 		},
-		{
-			name:          "invalid device quantity returns error",
-			deviceStorage: pointers.Ptr("bad-value"),
-			required:      pointers.Ptr("100Gi"),
-			wantOk:        false,
-			wantErr:       true,
-		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			d := makeDevice(nil, nil, tc.deviceStorage)
 			checker := mustNew(t, d)
-			ok, err := checker.HasEnoughStorage(tc.required)
+			ok, _, err := checker.CheckEligibility(&clModels.CapacityRequirements{Storage: tc.required})
 			if tc.wantErr {
 				require.Error(t, err)
 			} else {
@@ -539,6 +534,13 @@ func TestHasEnoughStorage(t *testing.T) {
 			assert.Equal(t, tc.wantOk, ok)
 		})
 	}
+}
+
+func TestNew_InvalidDeviceStorage(t *testing.T) {
+	d := makeDevice(nil, nil, pointers.Ptr("bad-value"))
+	checker, err := New(d)
+	require.Error(t, err)
+	assert.Nil(t, checker)
 }
 
 // ── CheckEligibility ─────────────────────────────────────────────────────────
@@ -743,7 +745,7 @@ func TestCheckEligibility(t *testing.T) {
 	}
 }
 
-func TestCheckEligibilityWithUsage(t *testing.T) {
+func TestCheckEligibilityWithAllocations(t *testing.T) {
 	type deviceCache = struct {
 		AllocationTypes []clModels.DeviceCapabilitiesManifestPropertiesCacheAllocationTypes `json:"allocationTypes"`
 		Level           clModels.DeviceCapabilitiesManifestPropertiesCacheLevel             `json:"level"`
@@ -800,7 +802,7 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 	}
 
 	t.Run("isolated CPU exceeds remaining capacity", func(t *testing.T) {
-		ok, reason, err := checker.CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		ok, reason, err := checker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cpu: &[]clModels.DeploymentCpuRequirement{{Type: pointers.Ptr(isoReq), Cores: 2}},
 		}, allocatedIsoCPU(3))
 		require.NoError(t, err)
@@ -812,7 +814,7 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 		dSmall := makeDevice(&[]deviceCPU{
 			{Type: pointers.Ptr(isoDev), Cores: 1.0},
 		}, nil, nil)
-		ok, reason, err := mustNew(t, dSmall).CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		ok, reason, err := mustNew(t, dSmall).CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cpu: &[]clModels.DeploymentCpuRequirement{{Type: pointers.Ptr(isoReq), Cores: 0.1}},
 		}, allocatedIsoCPU(0.3+0.3+0.3))
 		require.NoError(t, err)
@@ -820,7 +822,7 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 	})
 
 	t.Run("shared CPU is not reduced by allocated isolated cores", func(t *testing.T) {
-		ok, reason, err := checker.CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		ok, reason, err := checker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cpu: &[]clModels.DeploymentCpuRequirement{{Type: pointers.Ptr(sharedReq), Cores: 8}},
 		}, allocatedIsoCPU(4))
 		require.NoError(t, err)
@@ -839,7 +841,7 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 		heteroChecker := mustNew(t, heteroDev)
 
 		// 8 total isolated cores minus 2 allocated leaves 6 available regardless of architecture.
-		ok, reason, err := heteroChecker.CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		ok, reason, err := heteroChecker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cpu: &[]clModels.DeploymentCpuRequirement{
 				{Type: pointers.Ptr(isoReq), Architectures: &[]clModels.DeploymentCpuRequirementArchitectures{amd64Req}, Cores: 6},
 			},
@@ -848,7 +850,7 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 		assert.True(t, ok, reason)
 
 		// Requesting 7 isolated cores with 2 already allocated exceeds 8 total isolated cores.
-		ok, reason, err = heteroChecker.CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		ok, reason, err = heteroChecker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cpu: &[]clModels.DeploymentCpuRequirement{
 				{Type: pointers.Ptr(isoReq), Architectures: &[]clModels.DeploymentCpuRequirementArchitectures{arm64Req}, Cores: 7},
 			},
@@ -859,7 +861,7 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 	})
 
 	t.Run("exclusive L3 cache exceeds remaining capacity", func(t *testing.T) {
-		ok, reason, err := checker.CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		ok, reason, err := checker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cache: &[]clModels.DeploymentCacheRequirement{
 				{Level: reqL3, Allocation: reqExclusive, Size: pointers.Ptr("8Mi")},
 			},
@@ -870,7 +872,7 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 	})
 
 	t.Run("shared L3 cache uses max across entries and checks against remaining after exclusive", func(t *testing.T) {
-		ok, reason, err := checker.CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		ok, reason, err := checker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cache: &[]clModels.DeploymentCacheRequirement{
 				{Level: reqL3, Allocation: reqExclusive, Size: pointers.Ptr("2Mi")},
 				{Level: reqL3, Allocation: reqShared, Size: pointers.Ptr("4Mi")},
@@ -882,12 +884,12 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 	})
 
 	t.Run("negative allocated values return error", func(t *testing.T) {
-		_, _, err := checker.CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		_, _, err := checker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cpu: &[]clModels.DeploymentCpuRequirement{{Type: pointers.Ptr(isoReq), Cores: 1}},
 		}, allocatedIsoCPU(-1))
 		require.Error(t, err)
 
-		_, _, err = checker.CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		_, _, err = checker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cache: &[]clModels.DeploymentCacheRequirement{
 				{Level: reqL3, Allocation: reqExclusive, Size: pointers.Ptr("1Mi")},
 			},
@@ -916,7 +918,7 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 		splitChecker := mustNew(t, splitDev)
 
 		// Requesting 8Mi exclusive must fail even though total L3 is 16Mi (only 4Mi is exclusive-capable).
-		ok, reason, err := splitChecker.CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		ok, reason, err := splitChecker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cache: &[]clModels.DeploymentCacheRequirement{
 				{Level: reqL3, Allocation: reqExclusive, Size: pointers.Ptr("8Mi")},
 			},
@@ -926,7 +928,7 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 		assert.Contains(t, reason, "exceeds available exclusive l3 cache")
 
 		// Requesting 4Mi exclusive + 12Mi shared fits exactly.
-		ok, reason, err = splitChecker.CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		ok, reason, err = splitChecker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cache: &[]clModels.DeploymentCacheRequirement{
 				{Level: reqL3, Allocation: reqExclusive, Size: pointers.Ptr("4Mi")},
 				{Level: reqL3, Allocation: reqShared, Size: pointers.Ptr("12Mi")},
@@ -943,7 +945,7 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 		}
 		c := mustNew(t, defaultCacheDev)
 
-		ok, reason, err := c.CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		ok, reason, err := c.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cache: &[]clModels.DeploymentCacheRequirement{
 				{Level: reqL3, Allocation: reqShared, Size: pointers.Ptr("8Mi")},
 			},
@@ -951,7 +953,7 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, ok, reason)
 
-		ok, reason, err = c.CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		ok, reason, err = c.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cache: &[]clModels.DeploymentCacheRequirement{
 				{Level: reqL3, Allocation: reqExclusive, Size: pointers.Ptr("4Mi")},
 			},
@@ -967,7 +969,7 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 		}, nil, nil)
 		c := mustNew(t, untypedCPUDev)
 
-		ok, reason, err := c.CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		ok, reason, err := c.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cpu: &[]clModels.DeploymentCpuRequirement{
 				{Type: pointers.Ptr(sharedReq), Cores: 4},
 			},
@@ -975,7 +977,7 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, ok, reason)
 
-		ok, _, err = c.CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		ok, _, err = c.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cpu: &[]clModels.DeploymentCpuRequirement{
 				{Type: pointers.Ptr(isoReq), Cores: 1},
 			},
@@ -988,7 +990,7 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 		isoOnlyDev := makeDevice(&[]deviceCPU{
 			{Architecture: pointers.Ptr(amd64Dev), Type: pointers.Ptr(isoDev), Cores: 4},
 		}, nil, nil)
-		ok, _, err := mustNew(t, isoOnlyDev).CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		ok, _, err := mustNew(t, isoOnlyDev).CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cpu: &[]clModels.DeploymentCpuRequirement{{Cores: 2}},
 		}, nil)
 		require.NoError(t, err)
@@ -996,7 +998,7 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 
 		// On a device with 8 shared cores and 4 isolated cores (all isolated allocated),
 		// an untyped request for 8 cores uses shared cores and succeeds.
-		ok, reason, err := checker.CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		ok, reason, err := checker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cpu: &[]clModels.DeploymentCpuRequirement{{Cores: 8}},
 		}, allocatedIsoCPU(4))
 		require.NoError(t, err)
@@ -1005,7 +1007,7 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 
 	t.Run("multi-bucket isolated CPU requests cannot oversubscribe total isolated cores", func(t *testing.T) {
 		amd64Req := clModels.DeploymentCpuRequirementArchitecturesAmd64
-		ok, reason, err := checker.CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+		ok, reason, err := checker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cpu: &[]clModels.DeploymentCpuRequirement{
 				{Type: pointers.Ptr(isoReq), Architectures: &[]clModels.DeploymentCpuRequirementArchitectures{amd64Req}, Cores: 3},
 				{Type: pointers.Ptr(isoReq), Cores: 3},
@@ -1018,7 +1020,7 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 
 	t.Run("nil or empty cache size returns error", func(t *testing.T) {
 		for _, size := range []*string{nil, pointers.Ptr("")} {
-			ok, _, err := checker.CheckEligibilityWithUsage(&clModels.CapacityRequirements{
+			ok, _, err := checker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 				Cache: &[]clModels.DeploymentCacheRequirement{
 					{Level: reqL3, Allocation: reqExclusive, Size: size},
 				},
@@ -1027,4 +1029,120 @@ func TestCheckEligibilityWithUsage(t *testing.T) {
 			assert.False(t, ok)
 		}
 	})
+
+	t.Run("sub-epsilon CPU request is rejected on exhausted or missing pool", func(t *testing.T) {
+		ok, reason, err := checker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
+			Cpu: &[]clModels.DeploymentCpuRequirement{{Type: pointers.Ptr(isoReq), Cores: 0.00005}},
+		}, allocatedIsoCPU(4))
+		require.NoError(t, err)
+		assert.False(t, ok)
+		assert.Contains(t, reason, "insufficient isolated cpu cores")
+
+		sharedOnlyDev := makeDevice(&[]deviceCPU{
+			{Type: pointers.Ptr(sharedDev), Cores: 4},
+		}, nil, nil)
+		ok, reason, err = mustNew(t, sharedOnlyDev).CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
+			Cpu: &[]clModels.DeploymentCpuRequirement{{Type: pointers.Ptr(isoReq), Cores: 0.00005}},
+		}, nil)
+		require.NoError(t, err)
+		assert.False(t, ok)
+		assert.Contains(t, reason, "insufficient isolated cpu cores")
+	})
+}
+
+func TestCheckEligibility_MemoryBandwidthAllocation(t *testing.T) {
+	bwTypes := []clModels.DeviceCapabilitiesManifestPropertiesMemoryBandwidthAllocationTypes{
+		clModels.PercentThrottling,
+		clModels.RateLimiting,
+	}
+
+	tests := []struct {
+		name     string
+		deviceBW *[]clModels.DeviceCapabilitiesManifestPropertiesMemoryBandwidthAllocationTypes
+		reqBW    *clModels.MemoryBandwidthAllocation
+		wantOk   bool
+	}{
+		{
+			name:     "percent throttling supported and in range",
+			deviceBW: &bwTypes,
+			reqBW:    &clModels.MemoryBandwidthAllocation{Unit: clModels.Percent, Value: 50},
+			wantOk:   true,
+		},
+		{
+			name:     "rate limiting supported and positive",
+			deviceBW: &bwTypes,
+			reqBW:    &clModels.MemoryBandwidthAllocation{Unit: clModels.MBps, Value: 1000},
+			wantOk:   true,
+		},
+		{
+			name:     "percent out of range rejected",
+			deviceBW: &bwTypes,
+			reqBW:    &clModels.MemoryBandwidthAllocation{Unit: clModels.Percent, Value: 101},
+			wantOk:   false,
+		},
+		{
+			name:     "non-positive MBps rejected",
+			deviceBW: &bwTypes,
+			reqBW:    &clModels.MemoryBandwidthAllocation{Unit: clModels.MBps, Value: 0},
+			wantOk:   false,
+		},
+		{
+			name:     "unknown unit rejected",
+			deviceBW: &bwTypes,
+			reqBW:    &clModels.MemoryBandwidthAllocation{Unit: "unknown", Value: 10},
+			wantOk:   false,
+		},
+		{
+			name:     "device lacks bandwidth allocation types",
+			deviceBW: nil,
+			reqBW:    &clModels.MemoryBandwidthAllocation{Unit: clModels.Percent, Value: 50},
+			wantOk:   false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d := makeDevice(nil, pointers.Ptr("8Gi"), nil)
+			d.Properties.Memory.BandwidthAllocationTypes = tc.deviceBW
+			checker := mustNew(t, d)
+
+			ok, _, err := checker.CheckEligibility(&clModels.CapacityRequirements{
+				Memory: &clModels.DeploymentMemoryRequirement{
+					Size:                "4Gi",
+					BandwidthAllocation: tc.reqBW,
+				},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantOk, ok)
+		})
+	}
+}
+
+func TestNew_ImmutableManifestSnapshot(t *testing.T) {
+	storage := "100Gi"
+	bwTypes := []clModels.DeviceCapabilitiesManifestPropertiesMemoryBandwidthAllocationTypes{
+		clModels.PercentThrottling,
+	}
+	d := makeDevice(nil, pointers.Ptr("8Gi"), &storage)
+	d.Properties.Memory.BandwidthAllocationTypes = &bwTypes
+
+	checker := mustNew(t, d)
+
+	// Mutate caller-owned manifest fields after construction.
+	d.Properties.Memory.Size = "1Gi"
+	bwTypes[0] = clModels.RateLimiting
+	storage = "1Gi"
+
+	ok, reason, err := checker.CheckEligibility(&clModels.CapacityRequirements{
+		Memory: &clModels.DeploymentMemoryRequirement{
+			Size: "8Gi",
+			BandwidthAllocation: &clModels.MemoryBandwidthAllocation{
+				Unit:  clModels.Percent,
+				Value: 50,
+			},
+		},
+		Storage: pointers.Ptr("100Gi"),
+	})
+	require.NoError(t, err)
+	assert.True(t, ok, reason)
 }
