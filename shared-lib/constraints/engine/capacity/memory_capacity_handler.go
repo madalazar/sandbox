@@ -17,11 +17,11 @@ type deviceMemoryCapacity struct {
 	bandwidthAllocationTypes []clModels.DeviceCapabilitiesManifestPropertiesMemoryBandwidthAllocationTypes
 }
 
-// memoryDemand holds a single workload's parsed memory requirement (requested
-// size and optional bandwidth allocation target) evaluated against deviceMemory.
-type memoryDemand struct {
-	size      *quantity.Quantity
-	bandwidth *clModels.MemoryBandwidthAllocation
+// memoryRequirement holds a single workload's parsed memory requirement (requested
+// size and optional required bandwidth allocation mode) evaluated against deviceMemory.
+type memoryRequirement struct {
+	size                  *quantity.Quantity
+	requiredBandwidthType clModels.DeviceCapabilitiesManifestPropertiesMemoryBandwidthAllocationTypes
 }
 
 type memoryHandler struct {
@@ -57,20 +57,37 @@ func parseDeviceMemory(manifest clModels.DeviceCapabilitiesManifest) (deviceMemo
 	return dev, nil
 }
 
-func parseMemoryDemand(req *clModels.CapacityRequirements) (memoryDemand, error) {
+func parseMemoryDemand(req *clModels.CapacityRequirements) (memoryRequirement, error) {
 	if req == nil || req.Memory == nil {
-		return memoryDemand{}, nil
+		return memoryRequirement{}, nil
 	}
 
-	var demand memoryDemand
+	var demand memoryRequirement
 	if req.Memory.Size != "" {
 		q, err := quantity.Parse(req.Memory.Size)
 		if err != nil {
-			return memoryDemand{}, fmt.Errorf("failed to check memory requirements: %w", err)
+			return memoryRequirement{}, fmt.Errorf("failed to check memory requirements: %w", err)
 		}
 		demand.size = &q
 	}
-	demand.bandwidth = req.Memory.BandwidthAllocation
+
+	if bw := req.Memory.BandwidthAllocation; bw != nil {
+		switch bw.Unit {
+		case clModels.Percent:
+			if bw.Value <= 0 || bw.Value > 100 {
+				return memoryRequirement{}, fmt.Errorf("invalid memory bandwidth allocation percent value %d (must be in range 1..100)", bw.Value)
+			}
+			demand.requiredBandwidthType = clModels.PercentThrottling
+		case clModels.MBps:
+			if bw.Value <= 0 {
+				return memoryRequirement{}, fmt.Errorf("invalid memory bandwidth allocation MBps value %d (must be > 0)", bw.Value)
+			}
+			demand.requiredBandwidthType = clModels.RateLimiting
+		default:
+			return memoryRequirement{}, fmt.Errorf("unsupported memory bandwidth allocation unit %q (expected percent or MBps)", bw.Unit)
+		}
+	}
+
 	return demand, nil
 }
 
@@ -94,34 +111,22 @@ func (h memoryHandler) checkEligibility(
 	return ok, reason, nil
 }
 
-func (h memoryHandler) fits(demand memoryDemand) (bool, string) {
+func (h memoryHandler) fits(demand memoryRequirement) (bool, string) {
 	if demand.size != nil {
-		if h.deviceMemorycapacity.size == nil || !h.deviceMemorycapacity.size.AtLeast(*demand.size) {
-			return false, ""
+		if h.deviceMemorycapacity.size == nil {
+			return false, "deployment requests memory but device has no memory capability"
+		}
+		if !h.deviceMemorycapacity.size.AtLeast(*demand.size) {
+			return false, fmt.Sprintf(
+				"memory requested %d bytes exceeds available memory %d bytes",
+				demand.size.Bytes(), h.deviceMemorycapacity.size.Bytes(),
+			)
 		}
 	}
 
-	if demand.bandwidth != nil {
-		if h.deviceMemorycapacity.bandwidthAllocationTypes == nil {
-			return false, ""
-		}
-		var requiredType clModels.DeviceCapabilitiesManifestPropertiesMemoryBandwidthAllocationTypes
-		switch demand.bandwidth.Unit {
-		case clModels.Percent:
-			if demand.bandwidth.Value <= 0 || demand.bandwidth.Value > 100 {
-				return false, ""
-			}
-			requiredType = clModels.PercentThrottling
-		case clModels.MBps:
-			if demand.bandwidth.Value <= 0 {
-				return false, ""
-			}
-			requiredType = clModels.RateLimiting
-		default:
-			return false, ""
-		}
-		if !slices.Contains(h.deviceMemorycapacity.bandwidthAllocationTypes, requiredType) {
-			return false, ""
+	if demand.requiredBandwidthType != "" {
+		if !slices.Contains(h.deviceMemorycapacity.bandwidthAllocationTypes, demand.requiredBandwidthType) {
+			return false, fmt.Sprintf("device does not support %q memory bandwidth allocation", demand.requiredBandwidthType)
 		}
 	}
 

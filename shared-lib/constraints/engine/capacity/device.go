@@ -5,6 +5,7 @@ import (
 	clModels "github.com/margo/sandbox/standard/generatedCode/wfm/sbi"
 )
 
+// Compile-time interface satisfaction checks.
 var (
 	_ common.CapacityEligibilityCheckerIface = (*deviceCapabilities)(nil)
 	_ handler                                = (*cpuHandler)(nil)

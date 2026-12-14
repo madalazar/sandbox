@@ -48,7 +48,7 @@ func (h cpuHandler) checkEligibility(
 
 	allocatedCpus, err := mapDeploymentCpuRequirements(allocated)
 	if err != nil {
-		return false, "", fmt.Errorf("invalid allocated isolated cpu cores: %w", err)
+		return false, "", fmt.Errorf("invalid allocated cpu cores: %w", err)
 	}
 
 	requiredCpus, err := mapDeploymentCpuRequirements(req)

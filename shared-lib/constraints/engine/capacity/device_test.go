@@ -1057,10 +1057,12 @@ func TestCheckEligibility_MemoryBandwidthAllocation(t *testing.T) {
 	}
 
 	tests := []struct {
-		name     string
-		deviceBW *[]clModels.DeviceCapabilitiesManifestPropertiesMemoryBandwidthAllocationTypes
-		reqBW    *clModels.MemoryBandwidthAllocation
-		wantOk   bool
+		name           string
+		deviceBW       *[]clModels.DeviceCapabilitiesManifestPropertiesMemoryBandwidthAllocationTypes
+		reqBW          *clModels.MemoryBandwidthAllocation
+		wantOk         bool
+		wantErrContain string
+		wantReason     string
 	}{
 		{
 			name:     "percent throttling supported and in range",
@@ -1075,28 +1077,32 @@ func TestCheckEligibility_MemoryBandwidthAllocation(t *testing.T) {
 			wantOk:   true,
 		},
 		{
-			name:     "percent out of range rejected",
-			deviceBW: &bwTypes,
-			reqBW:    &clModels.MemoryBandwidthAllocation{Unit: clModels.Percent, Value: 101},
-			wantOk:   false,
+			name:           "percent out of range returns validation error",
+			deviceBW:       &bwTypes,
+			reqBW:          &clModels.MemoryBandwidthAllocation{Unit: clModels.Percent, Value: 101},
+			wantOk:         false,
+			wantErrContain: "invalid memory bandwidth allocation percent value",
 		},
 		{
-			name:     "non-positive MBps rejected",
-			deviceBW: &bwTypes,
-			reqBW:    &clModels.MemoryBandwidthAllocation{Unit: clModels.MBps, Value: 0},
-			wantOk:   false,
+			name:           "non-positive MBps returns validation error",
+			deviceBW:       &bwTypes,
+			reqBW:          &clModels.MemoryBandwidthAllocation{Unit: clModels.MBps, Value: 0},
+			wantOk:         false,
+			wantErrContain: "invalid memory bandwidth allocation MBps value",
 		},
 		{
-			name:     "unknown unit rejected",
-			deviceBW: &bwTypes,
-			reqBW:    &clModels.MemoryBandwidthAllocation{Unit: "unknown", Value: 10},
-			wantOk:   false,
+			name:           "unknown unit returns validation error",
+			deviceBW:       &bwTypes,
+			reqBW:          &clModels.MemoryBandwidthAllocation{Unit: "unknown", Value: 10},
+			wantOk:         false,
+			wantErrContain: "unsupported memory bandwidth allocation unit",
 		},
 		{
-			name:     "device lacks bandwidth allocation types",
-			deviceBW: nil,
-			reqBW:    &clModels.MemoryBandwidthAllocation{Unit: clModels.Percent, Value: 50},
-			wantOk:   false,
+			name:       "device lacks bandwidth allocation types",
+			deviceBW:   nil,
+			reqBW:      &clModels.MemoryBandwidthAllocation{Unit: clModels.Percent, Value: 50},
+			wantOk:     false,
+			wantReason: `device does not support "percent-throttling" memory bandwidth allocation`,
 		},
 	}
 
@@ -1106,14 +1112,25 @@ func TestCheckEligibility_MemoryBandwidthAllocation(t *testing.T) {
 			d.Properties.Memory.BandwidthAllocationTypes = tc.deviceBW
 			checker := mustNew(t, d)
 
-			ok, _, err := checker.CheckEligibility(&clModels.CapacityRequirements{
+			req := &clModels.CapacityRequirements{
 				Memory: &clModels.DeploymentMemoryRequirement{
 					Size:                "4Gi",
 					BandwidthAllocation: tc.reqBW,
 				},
-			})
+			}
+			ok, reason, err := checker.CheckEligibilityWithAllocations(req, nil)
+			if tc.wantErrContain != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErrContain)
+				assert.False(t, ok)
+				assert.Empty(t, reason)
+				return
+			}
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantOk, ok)
+			if tc.wantReason != "" {
+				assert.Contains(t, reason, tc.wantReason)
+			}
 		})
 	}
 }
