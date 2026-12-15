@@ -16,9 +16,9 @@ const (
 // Needs two different structs because the cache requirements and cache definition of a device are
 // different. This is due to the type of allocations they support.
 type l3CacheCapacity struct {
-	exclusiveOnlyBytes int64
-	sharedOnlyBytes    int64
-	flexibleBytes      int64
+	totalBytes            int64
+	exclusiveCapableBytes int64
+	sharedCapableBytes    int64
 }
 
 type l3CacheRequirement struct {
@@ -65,35 +65,40 @@ func (h cacheHandler) checkEligibility(req, allocated *clModels.CapacityRequirem
 
 func (h cacheHandler) fits(required, allocated l3CacheRequirement) (bool, string) {
 	dev := h.deviceL3CacheCapacity
-	totalExclusive := dev.exclusiveOnlyBytes + dev.flexibleBytes
-	totalShared := dev.sharedOnlyBytes + dev.flexibleBytes
 
-	if totalExclusive+dev.sharedOnlyBytes == 0 {
+	if dev.totalBytes == 0 {
 		return false, "deployment requests cache but device has no l3 cache capability"
 	}
 
-	if required.hasShared && totalShared == 0 {
+	if required.hasShared && dev.sharedCapableBytes == 0 {
 		return false, fmt.Sprintf(cacheUnsupportedAllocTemplate, cacheAllocShared)
 	}
-	if required.hasExclusive && totalExclusive == 0 {
+	if required.hasExclusive && dev.exclusiveCapableBytes == 0 {
 		return false, fmt.Sprintf(cacheUnsupportedAllocTemplate, cacheAllocExclusive)
 	}
 
-	availExclusive := totalExclusive - allocated.exclusiveBytes
-	if required.exclusiveBytes > availExclusive {
-		return false, fmt.Sprintf(
-			"exclusive cache requested %d bytes exceeds available exclusive l3 cache %d bytes (total %d, already allocated %d)",
-			required.exclusiveBytes, availExclusive, totalExclusive, allocated.exclusiveBytes,
+	if required.hasExclusive {
+		availExclusive := min(
+			dev.exclusiveCapableBytes-allocated.exclusiveBytes,
+			dev.totalBytes-allocated.exclusiveBytes-allocated.sharedBytes,
 		)
+		if required.exclusiveBytes > availExclusive {
+			return false, fmt.Sprintf(
+				"exclusive cache requested %d bytes exceeds available exclusive l3 cache %d bytes (total %d, already allocated %d)",
+				required.exclusiveBytes, availExclusive, dev.exclusiveCapableBytes, allocated.exclusiveBytes,
+			)
+		}
 	}
 
-	spillFromFlexible := max(int64(0), (allocated.exclusiveBytes+required.exclusiveBytes)-dev.exclusiveOnlyBytes)
-	availShared := totalShared - spillFromFlexible
-	if required.sharedBytes > availShared {
-		return false, fmt.Sprintf(
-			"shared cache requested %d bytes exceeds total available l3 cache %d bytes",
-			required.sharedBytes, availShared,
-		)
+	if required.hasShared {
+		// shared cache is not cumulative, we just need enough space available outside of exclusive
+		availShared := min(dev.sharedCapableBytes, dev.totalBytes-allocated.exclusiveBytes-required.exclusiveBytes)
+		if required.sharedBytes > availShared {
+			return false, fmt.Sprintf(
+				"shared cache requested %d bytes exceeds total available l3 cache %d bytes",
+				required.sharedBytes, availShared,
+			)
+		}
 	}
 
 	return true, ""
@@ -126,13 +131,15 @@ func mapDeviceL3Cache(device clModels.DeviceCapabilitiesManifest) (l3CacheCapaci
 			}
 		}
 
-		switch {
-		case hasExclusive && hasShared:
-			l3.flexibleBytes += q.Bytes()
-		case hasExclusive:
-			l3.exclusiveOnlyBytes += q.Bytes()
-		case hasShared:
-			l3.sharedOnlyBytes += q.Bytes()
+		sizeBytes := q.Bytes()
+		if hasExclusive || hasShared {
+			l3.totalBytes += sizeBytes
+		}
+		if hasExclusive {
+			l3.exclusiveCapableBytes += sizeBytes
+		}
+		if hasShared {
+			l3.sharedCapableBytes += sizeBytes
 		}
 	}
 

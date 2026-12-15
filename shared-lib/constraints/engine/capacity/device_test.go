@@ -800,6 +800,13 @@ func TestCheckEligibilityWithAllocations(t *testing.T) {
 			},
 		}
 	}
+	allocatedSharedL3 := func(size string) *clModels.CapacityRequirements {
+		return &clModels.CapacityRequirements{
+			Cache: &[]clModels.DeploymentCacheRequirement{
+				{Level: reqL3, Allocation: reqShared, Size: pointers.Ptr(size)},
+			},
+		}
+	}
 
 	t.Run("isolated CPU exceeds remaining capacity", func(t *testing.T) {
 		ok, reason, err := checker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
@@ -883,6 +890,27 @@ func TestCheckEligibilityWithAllocations(t *testing.T) {
 		assert.True(t, ok, reason)
 	})
 
+	t.Run("exclusive L3 cache cannot starve already allocated shared L3 cache", func(t *testing.T) {
+		// Device has 16Mi ["shared", "exclusive"]; 6Mi shared is already allocated, leaving 10Mi for exclusive.
+		ok, reason, err := checker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
+			Cache: &[]clModels.DeploymentCacheRequirement{
+				{Level: reqL3, Allocation: reqExclusive, Size: pointers.Ptr("14Mi")},
+			},
+		}, allocatedSharedL3("6Mi"))
+		require.NoError(t, err)
+		assert.False(t, ok)
+		assert.Contains(t, reason, "exceeds available exclusive l3 cache")
+
+		// Requesting 10Mi exclusive fits alongside the 6Mi allocated shared watermark.
+		ok, reason, err = checker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
+			Cache: &[]clModels.DeploymentCacheRequirement{
+				{Level: reqL3, Allocation: reqExclusive, Size: pointers.Ptr("10Mi")},
+			},
+		}, allocatedSharedL3("6Mi"))
+		require.NoError(t, err)
+		assert.True(t, ok, reason)
+	})
+
 	t.Run("negative allocated values return error", func(t *testing.T) {
 		_, _, err := checker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
 			Cpu: &[]clModels.DeploymentCpuRequirement{{Type: pointers.Ptr(isoReq), Cores: 1}},
@@ -934,6 +962,15 @@ func TestCheckEligibilityWithAllocations(t *testing.T) {
 				{Level: reqL3, Allocation: reqShared, Size: pointers.Ptr("12Mi")},
 			},
 		}, nil)
+		require.NoError(t, err)
+		assert.True(t, ok, reason)
+
+		// Allocated shared cache in the 12Mi shared-only bank does not reduce the 4Mi exclusive-only bank.
+		ok, reason, err = splitChecker.CheckEligibilityWithAllocations(&clModels.CapacityRequirements{
+			Cache: &[]clModels.DeploymentCacheRequirement{
+				{Level: reqL3, Allocation: reqExclusive, Size: pointers.Ptr("4Mi")},
+			},
+		}, allocatedSharedL3("12Mi"))
 		require.NoError(t, err)
 		assert.True(t, ok, reason)
 	})
