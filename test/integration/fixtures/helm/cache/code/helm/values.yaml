@@ -1,0 +1,9 @@
+fullnameOverride: ""
+image:
+  repository: "{{REGISTRY_ALIAS}}/library/busybox"
+  tag: "1.36.1"
+  pullPolicy: IfNotPresent
+suite: "cache"
+component: "{{COMPONENT_NAME}}"
+runId: "{{RUN_ID}}"
+podAnnotations: {}

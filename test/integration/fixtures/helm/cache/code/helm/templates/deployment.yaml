@@ -1,0 +1,32 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ default .Release.Name .Values.fullnameOverride }}
+  labels:
+    margo.it/suite: {{ .Values.suite | quote }}
+    margo.it/component: {{ .Values.component | quote }}
+    margo.it/run: {{ .Values.runId | quote }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      margo.it/component: {{ .Values.component | quote }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        margo.it/suite: {{ .Values.suite | quote }}
+        margo.it/component: {{ .Values.component | quote }}
+        margo.it/run: {{ .Values.runId | quote }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      terminationGracePeriodSeconds: 2
+      containers:
+        - name: {{ .Values.component }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["sh", "-c", "trap 'exit 0' TERM INT; sleep infinity & wait"]

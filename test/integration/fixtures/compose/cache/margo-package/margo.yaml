@@ -1,0 +1,47 @@
+apiVersion: v1
+id: vl-cache-compose
+metadata:
+  name: Virtual Lane Cache Compose
+  description: Two-component synthetic busybox Compose application with one exclusive L3 cache component (2048Ki) and one no-cache component
+  version: 0.1.0
+deploymentProfiles:
+  - type: compose
+    id: vl-cache-compose-profile
+    components:
+      - name: cache-worker
+        properties:
+          repository: {{COMPONENT_CACHE_REPO}}
+          revision: {{COMPONENT_CACHE_REVISION}}
+          wait: false
+        deviceConstraints:
+          capacityRequirements:
+            cpu:
+              - name: cache-worker
+                cores: 1
+                class: performance
+                type: isolated
+                architectures:
+                  - amd64
+            cache:
+              - level: L3
+                allocation: exclusive
+                size: 2048Ki
+      - name: nocache-worker
+        properties:
+          repository: {{COMPONENT_NOCACHE_REPO}}
+          revision: {{COMPONENT_NOCACHE_REVISION}}
+          wait: false
+        deviceConstraints:
+          capacityRequirements:
+            cpu:
+              - name: nocache-worker
+                cores: 1
+                class: performance
+                type: isolated
+                architectures:
+                  - amd64
+    deviceConstraints:
+      capacityRequirements:
+        memory:
+          size: 128Mi
+        storage: 128Mi
