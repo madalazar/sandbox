@@ -4,12 +4,17 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
+if [[ -d "${IT_DIR}/.bin" ]]; then
+  export PATH="${IT_DIR}/.bin:${PATH}"
+fi
+
 # shellcheck source=../versions.env
 source "${IT_DIR}/versions.env"
 
 RUN_DIR="${IT_DIR}/run"
 ARTIFACTS_DIR="${RUN_DIR}/artifacts"
 COMPOSE_NODE_CONTAINER="${IT_PROJECT_NAME}-compose-node"
+HELM_KUBECONFIG="${RUN_DIR}/helm-device/kubeconfig.yaml"
 ENV_FILE="${RUN_DIR}/env.json"
 
 log() { printf '[it-logs] %s\n' "$*"; }
@@ -58,7 +63,41 @@ if [[ -f "${RUN_DIR}/fake-pqos/state.json" ]]; then
   cp "${RUN_DIR}/fake-pqos/state.json" "${ARTIFACTS_DIR}/fake-pqos-state.json" 2>/dev/null || true
 fi
 
-# 5. Environment Descriptor and NBI snapshots (read-only, no private keys)
+# 5. Helm / Kubernetes (k3d) diagnostics (never dump Secrets or kubeconfig)
+if [[ -s "${HELM_KUBECONFIG}" ]] && command -v kubectl >/dev/null 2>&1; then
+  k_no_proxy="127.0.0.1,localhost"
+  if [[ -n "${NO_PROXY:-}" ]]; then
+    k_no_proxy="${NO_PROXY},${k_no_proxy}"
+  fi
+  kctl() {
+    NO_PROXY="${k_no_proxy}" no_proxy="${k_no_proxy}" \
+      kubectl --kubeconfig "${HELM_KUBECONFIG}" "$@"
+  }
+
+  kctl get pods -A -o wide > "${ARTIFACTS_DIR}/helm-pods.txt" 2>&1 || true
+  kctl get events -A --sort-by='.lastTimestamp' > "${ARTIFACTS_DIR}/helm-events.txt" 2>&1 || true
+
+  kctl -n default logs --timestamps -l app=workload-fleet-management-client-pod --all-containers=true --tail=-1 \
+    > "${ARTIFACTS_DIR}/helm-agent.log" 2>&1 || true
+  if [[ ! -s "${ARTIFACTS_DIR}/helm-agent.log" ]]; then
+    kctl -n default logs --timestamps deploy/workload-fleet-management-client-deploy --all-containers=true --tail=-1 \
+      > "${ARTIFACTS_DIR}/helm-agent.log" 2>&1 || true
+  fi
+
+  nri_pod="$(kctl -n kube-system get pods -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null \
+    | grep -m1 'nri-resource-policy-balloons' || true)"
+  if [[ -n "${nri_pod}" ]]; then
+    kctl -n kube-system logs --timestamps "${nri_pod}" --all-containers=true --tail=-1 \
+      > "${ARTIFACTS_DIR}/nri-balloons.log" 2>&1 || true
+  fi
+
+  kctl -n kube-system get balloonspolicies.config.nri -o yaml \
+    > "${ARTIFACTS_DIR}/balloons-policy.yaml" 2>&1 || true
+  kctl -n kube-system get balloonspolicies.config.nri -o json \
+    > "${ARTIFACTS_DIR}/balloons-policy.json" 2>&1 || true
+fi
+
+# 6. Environment Descriptor and NBI snapshots (read-only, no private keys)
 if [[ -s "${ENV_FILE}" ]]; then
   cp "${ENV_FILE}" "${ARTIFACTS_DIR}/env.json"
 
@@ -74,9 +113,9 @@ if [[ -s "${ENV_FILE}" ]]; then
   fi
 fi
 
-# 6. Defense-in-depth scrub: ensure no private key files ever remain in artifacts
+# 7. Defense-in-depth scrub: ensure no private key files ever remain in artifacts
 find "${ARTIFACTS_DIR}" -type f \
-  \( -name '*.key' -o -name '*-key.pem' -o -name '*_key.pem' -o -name 'ca.key' -o -name '*private*.pem' \) \
+  \( -name '*.key' -o -name '*-key.pem' -o -name '*_key.pem' -o -name 'ca.key' -o -name '*private*.pem' -o -name 'kubeconfig*' \) \
   -delete 2>/dev/null || true
 
 log "Diagnostics collected in ${ARTIFACTS_DIR}."

@@ -4,6 +4,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
+if [[ -d "${IT_DIR}/.bin" ]]; then
+  export PATH="${IT_DIR}/.bin:${PATH}"
+fi
+
 ENV_FILE="${ENV_FILE:-${IT_DIR}/run/env.json}"
 SUITES_RAW="${1:-${SUITES:-basic}}"
 

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: vl-basic-helm-worker
+description: Minimal synthetic busybox Helm chart for Virtual Lane basic lifecycle tests
+type: application
+version: 0.1.0
+appVersion: "1.36.1"
