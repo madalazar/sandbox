@@ -1,0 +1,44 @@
+# Virtual Lane NRI Balloon Resource Policy values for the ci-4cpu Device Profile.
+# CPU 0: reserved, CPU 1: shared (NRI default balloon), CPUs 2-3: isolated performance balloons.
+# RDT hardware control is disabled (no physical resctrl); fullCache is cleared so
+# the device agent can dynamically merge-patch RDT partitions and classes onto BalloonsPolicy.
+nri:
+  runtime:
+    patchConfig: false
+  plugin:
+    index: 10
+config:
+  pinCPU: true
+  pinMemory: false
+  availableResources:
+    cpu: cpuset:0-3
+  reservedResources:
+    cpu: cpuset:0
+  balloonTypes:
+    - name: ipc2
+      allocatorPriority: high
+      minBalloons: 1
+      maxBalloons: 1
+      minCPUs: 1
+      maxCPUs: 1
+      preferIsolCpus: true
+      preferCloseToDevices:
+        - /sys/devices/system/cpu/cpu2/cache/index2
+    - name: ipc3
+      allocatorPriority: high
+      minBalloons: 1
+      maxBalloons: 1
+      minCPUs: 1
+      maxCPUs: 1
+      preferIsolCpus: true
+      preferCloseToDevices:
+        - /sys/devices/system/cpu/cpu3/cache/index2
+  control:
+    rdt:
+      enable: false
+      usePodQoSAsDefaultClass: false
+      options:
+        l3:
+          optional: true
+      partitions:
+        fullCache: null

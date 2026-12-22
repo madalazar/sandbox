@@ -1,0 +1,38 @@
+{
+  "schemaVersion": "v1",
+  "generatedAt": "2026-01-01T00:00:00Z",
+  "pqos_interface": "os",
+  "max_clos": 4,
+  "cores": [
+    {
+      "id": 0,
+      "class": "performance",
+      "type": "reserved"
+    },
+    {
+      "id": 1,
+      "class": "performance",
+      "type": "shared"
+    },
+    {
+      "id": 2,
+      "class": "performance",
+      "type": "isolated"
+    },
+    {
+      "id": 3,
+      "class": "performance",
+      "type": "isolated"
+    }
+  ],
+  "caches": [
+    {
+      "level": "L3",
+      "id": "0",
+      "size_kb": 8192,
+      "ways": 8,
+      "way_size_kb": 1024,
+      "cores": "0-3"
+    }
+  ]
+}

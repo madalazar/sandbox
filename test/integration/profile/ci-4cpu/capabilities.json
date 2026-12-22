@@ -1,0 +1,58 @@
+{
+  "labels": {
+    "margo.org/profile": "ci-4cpu"
+  },
+  "properties": {
+    "id": "margo.virtual.ci-4cpu",
+    "vendor": "Margo Virtual Lane",
+    "modelNumber": "ci-4cpu",
+    "serialNumber": "VL-CI-4CPU-001",
+    "cpus": [
+      {
+        "cores": 1,
+        "architecture": "amd64",
+        "class": "performance",
+        "type": "shared"
+      },
+      {
+        "cores": 2,
+        "architecture": "amd64",
+        "class": "performance",
+        "type": "isolated"
+      }
+    ],
+    "cache": [
+      {
+        "level": "L3",
+        "size": "8192Ki",
+        "allocationTypes": [
+          "exclusive",
+          "shared"
+        ]
+      }
+    ],
+    "memory": {
+      "size": "16Gi"
+    },
+    "storage": "64Gi",
+    "interfaces": [
+      {
+        "type": "ethernet"
+      }
+    ],
+    "otelCollector": false,
+    "supportedRuntimes": [
+      "oci"
+    ],
+    "supportedDeploymentTypes": [
+      "compose",
+      "helm"
+    ],
+    "workload": {
+      "schedulingTypes": [
+        "best-effort",
+        "real-time"
+      ]
+    }
+  }
+}
