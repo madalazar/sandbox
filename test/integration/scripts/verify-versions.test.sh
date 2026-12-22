@@ -45,6 +45,7 @@ REQUIRED_VARS=(
   AGENT_IMAGE
   MIS_IMAGE
   COMPOSE_NODE_IMAGE
+  IT_K3D_API_PORT
 )
 
 for var in "${REQUIRED_VARS[@]}"; do
@@ -79,6 +80,12 @@ if [[ -f "$GITIGNORE_FILE" ]] && grep -Eq '^/?run/?$' "$GITIGNORE_FILE"; then
   pass "test/integration/.gitignore ignores run/"
 else
   fail "test/integration/.gitignore must ignore run/"
+fi
+
+if [[ -f "$GITIGNORE_FILE" ]] && grep -Eq '^/?\.bin/?$' "$GITIGNORE_FILE"; then
+  pass "test/integration/.gitignore ignores .bin/"
+else
+  fail "test/integration/.gitignore must ignore .bin/"
 fi
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"

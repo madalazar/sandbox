@@ -46,6 +46,12 @@ check_nonempty "Fake pqos state collected" "${ARTIFACTS_DIR}/fake-pqos-state.jso
 check_exists "Agent DB diagnostics directory collected" "${ARTIFACTS_DIR}/compose-agent-db"
 check_nonempty "Agent DB file listing collected" "${ARTIFACTS_DIR}/compose-agent-db-files.txt"
 check_nonempty "Environment Descriptor collected" "${ARTIFACTS_DIR}/env.json"
+check_nonempty "Kubernetes pods status collected" "${ARTIFACTS_DIR}/helm-pods.txt"
+check_nonempty "Helm agent logs collected" "${ARTIFACTS_DIR}/helm-agent.log"
+check_nonempty "NRI balloons plugin logs collected" "${ARTIFACTS_DIR}/nri-balloons.log"
+check_nonempty "BalloonsPolicy CR YAML collected" "${ARTIFACTS_DIR}/balloons-policy.yaml"
+check_nonempty "BalloonsPolicy CR JSON collected" "${ARTIFACTS_DIR}/balloons-policy.json"
+check_nonempty "Kubernetes events collected" "${ARTIFACTS_DIR}/helm-events.txt"
 
 # Security check: ZERO private key files or PEM private key headers under run/artifacts
 key_files="$(find "${ARTIFACTS_DIR}" -type f \( -name '*.key' -o -name '*-key.pem' -o -name '*_key.pem' -o -name 'ca.key' -o -name '*private*.pem' \) 2>/dev/null || true)"

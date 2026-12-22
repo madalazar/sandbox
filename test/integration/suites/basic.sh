@@ -195,6 +195,178 @@ run_basic_for_compose() {
   pass "Package '${pkg_name}' (${pkg_id}) deleted via NBI"
 }
 
+wait_helm_pod_running() {
+  local kubeconfig="$1"
+  local label_selector="$2"
+  local timeout_s="${3:-60}"
+
+  local i out
+  for i in $(seq 1 "${timeout_s}"); do
+    out="$(kubectl_run "${kubeconfig}" get pods -A -l "${label_selector}" \
+      -o json 2>/dev/null \
+      | jq -r '.items[]? | select(.status.phase == "Running" and ([.status.containerStatuses[]? | select(.ready == true)] | length > 0)) | "\(.metadata.namespace)/\(.metadata.name) \(.status.phase)"' \
+      || true)"
+    if [[ -n "${out}" ]]; then
+      printf '%s\n' "${out}"
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+wait_helm_pod_removed() {
+  local kubeconfig="$1"
+  local label_selector="$2"
+  local timeout_s="${3:-60}"
+
+  local i count
+  for i in $(seq 1 "${timeout_s}"); do
+    count="$(kubectl_run "${kubeconfig}" get pods -A -l "${label_selector}" \
+      -o json 2>/dev/null \
+      | jq -r '.items | length' 2>/dev/null || echo "1")"
+    if [[ "${count}" == "0" ]]; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+run_basic_for_helm() {
+  local dev_id kubeconfig policy_ns policy_name enforce_cpuset
+  dev_id="$(device_field helm id)"
+  kubeconfig="$(device_field helm kubeconfig)"
+  policy_ns="$(device_field helm policyNamespace)"
+  policy_name="$(device_field helm policyName)"
+  enforce_cpuset="$(device_field helm enforceCpuset)"
+
+  [[ -s "${kubeconfig}" ]] \
+    || die "helm.kubeconfig missing or empty: ${kubeconfig}"
+  [[ -n "${policy_ns}" && -n "${policy_name}" ]] \
+    || die "helm.policyNamespace and helm.policyName must be non-empty"
+  [[ "${enforce_cpuset}" == "true" || "${enforce_cpuset}" == "false" ]] \
+    || die "helm.enforceCpuset must be boolean (got: ${enforce_cpuset})"
+
+  verify_device_onboarded_capabilities "helm" "${dev_id}"
+
+  kubectl_run "${kubeconfig}" get nodes >/dev/null 2>&1 \
+    || die "Cannot reach Helm Kubernetes cluster using kubeconfig ${kubeconfig}"
+  kubectl_run "${kubeconfig}" -n "${policy_ns}" get "balloonspolicies.config.nri/${policy_name}" >/dev/null 2>&1 \
+    || die "BalloonsPolicy ${policy_ns}/${policy_name} not found in cluster"
+  pass "Helm Kubernetes cluster and BalloonsPolicy ${policy_ns}/${policy_name} reachable (enforceCpuset=${enforce_cpuset})"
+
+  local run_id="basic-$(date +%s)-$$"
+  local fixture_dir="${FIXTURES_DIR}/helm/basic"
+  local work_dir
+  work_dir="$(mktemp -d)"
+
+  local component_name="basic-worker"
+  local chart_name="vl-basic-helm-worker"
+  local component_repo_org="library"
+  local component_repo_path="${component_repo_org}/${chart_name}"
+  local component_rev="0.1.0-${run_id}"
+  local component_oci_ref="oci://${REGISTRY_ALIAS}/${component_repo_path}"
+  local pkg_repo_path="library/vl-basic-helm-app"
+  local pkg_tag="${run_id}"
+  local pkg_name="vl-basic-helm-pkg-${run_id}"
+  local dep_name="vl-basic-helm-dep-${run_id}"
+
+  log "Rendering and pushing Helm basic fixture (run_id=${run_id})..."
+  cp -R "${fixture_dir}/code/helm" "${work_dir}/helm"
+  render_template \
+    "${fixture_dir}/code/helm/values.yaml" \
+    "${work_dir}/helm/values.yaml" \
+    "REGISTRY_ALIAS=${REGISTRY_ALIAS}" \
+    "RUN_ID=${run_id}"
+
+  render_template \
+    "${fixture_dir}/margo-package/margo.yaml" \
+    "${work_dir}/margo.yaml" \
+    "COMPONENT_REPO=${component_oci_ref}" \
+    "COMPONENT_REVISION=${component_rev}"
+
+  push_helm_chart "${work_dir}/helm" "${component_repo_org}" "${component_rev}"
+  push_margo_package "${work_dir}/margo.yaml" "${pkg_repo_path}" "${pkg_tag}"
+  rm -rf "${work_dir}"
+  pass "Pushed Helm chart (${component_rev}) and Margo package to ${REGISTRY_URL}"
+
+  log "Onboarding Helm Margo package '${pkg_name}' via NBI..."
+  local pkg_id
+  pkg_id="$(nbi_onboard_package "${pkg_name}" "${pkg_repo_path}" "${pkg_tag}")"
+  nbi_wait_package_onboarded "${pkg_id}" 60
+  pass "Package '${pkg_name}' (${pkg_id}) reached ONBOARDED"
+
+  log "Deploying '${dep_name}' to Helm device '${dev_id}'..."
+  local dep_payload dep_id
+  dep_payload="$(jq -nc \
+    --arg name "${dep_name}" \
+    --arg pkgId "${pkg_id}" \
+    --arg devId "${dev_id}" \
+    --arg compName "${component_name}" \
+    --arg compRepo "${component_oci_ref}" \
+    --arg compRev "${component_rev}" \
+    '{
+      metadata: { name: $name },
+      spec: {
+        appPackageRef: { id: $pkgId },
+        deviceRef: { id: $devId },
+        deploymentProfile: {
+          type: "helm",
+          components: [
+            {
+              name: $compName,
+              properties: {
+                repository: $compRepo,
+                revision: $compRev,
+                wait: false
+              }
+            }
+          ],
+          deviceConstraints: {
+            capacityRequirements: {
+              cpu: [
+                {
+                  cores: 1,
+                  class: "performance",
+                  type: "shared",
+                  architectures: ["amd64"]
+                }
+              ],
+              memory: { size: "64Mi" },
+              storage: "64Mi"
+            }
+          }
+        }
+      }
+    }')"
+
+  dep_id="$(nbi_create_deployment "${dep_payload}")"
+  nbi_wait_deployment_state "${dep_id}" "INSTALLED" 90
+  pass "Deployment '${dep_name}' (${dep_id}) reached INSTALLED"
+
+  local running_info
+  running_info="$(wait_helm_pod_running "${kubeconfig}" "margo.it/run=${run_id}" 60)" \
+    || die "Workload pod for run '${run_id}' is not Running/Ready in Kubernetes cluster"
+  pass "Workload pod Running in Helm Kubernetes cluster: ${running_info}"
+
+  log "Deleting deployment '${dep_name}' (${dep_id})..."
+  nbi_delete_deployment "${dep_id}"
+  nbi_wait_deployment_deleted "${dep_id}" 90
+  pass "Deployment '${dep_name}' (${dep_id}) deleted via NBI"
+
+  wait_helm_pod_removed "${kubeconfig}" "margo.it/run=${run_id}" 60 \
+    || die "Workload pod for run '${run_id}' still present in Kubernetes cluster after deletion"
+  wait_helm_pod_removed "${kubeconfig}" "margo.it/suite=basic" 15 \
+    || die "Leftover basic-suite pods remain in Kubernetes cluster after deletion"
+  pass "Workload pod removed from Helm Kubernetes cluster"
+
+  log "Deleting package '${pkg_name}' (${pkg_id})..."
+  nbi_delete_package "${pkg_id}"
+  nbi_wait_package_deleted "${pkg_id}" 30
+  pass "Package '${pkg_name}' (${pkg_id}) deleted via NBI"
+}
+
 main() {
   verify_env_descriptor_schema
 

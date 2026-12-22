@@ -1,0 +1,9 @@
+fullnameOverride: ""
+image:
+  repository: "{{REGISTRY_ALIAS}}/library/busybox"
+  tag: "1.36.1"
+  pullPolicy: IfNotPresent
+suite: "basic"
+component: "basic-worker"
+runId: "{{RUN_ID}}"
+podAnnotations: {}

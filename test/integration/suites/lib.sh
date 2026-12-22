@@ -163,6 +163,60 @@ push_margo_package() {
   rm -rf "${staging_dir}"
 }
 
+push_helm_chart() {
+  local chart_dir="$1"
+  local repo_org="$2"
+  local version="$3"
+
+  [[ -d "${chart_dir}" ]] || die "Helm chart directory not found: ${chart_dir}"
+  [[ -f "${chart_dir}/Chart.yaml" ]] || die "Chart.yaml not found in ${chart_dir}"
+
+  local staging_dir chart_tgz chart_tgz_name chart_name config_json
+  staging_dir="$(mktemp -d)"
+  mkdir -p "${staging_dir}/helm-config" "${staging_dir}/helm-cache" "${staging_dir}/helm-data"
+
+  HELM_CONFIG_HOME="${staging_dir}/helm-config" \
+  HELM_CACHE_HOME="${staging_dir}/helm-cache" \
+  HELM_DATA_HOME="${staging_dir}/helm-data" \
+    helm package "${chart_dir}" --version "${version}" --destination "${staging_dir}" >/dev/null
+
+  chart_tgz="$(find "${staging_dir}" -maxdepth 1 -name '*.tgz' | head -n 1)"
+  [[ -f "${chart_tgz}" ]] || die "helm package produced no .tgz in ${staging_dir}"
+  chart_tgz_name="$(basename "${chart_tgz}")"
+  chart_name="$(awk '/^name:[[:space:]]*/ {print $2; exit}' "${chart_dir}/Chart.yaml" | tr -d '"'\''')"
+  [[ -n "${chart_name}" ]] || die "Could not parse chart name from ${chart_dir}/Chart.yaml"
+
+  # Build Helm OCI chart config JSON and push via oras over HTTPS
+  # (helm push forces plain HTTP for 127.0.0.1 even with --ca-file).
+  config_json="${staging_dir}/chart-config.json"
+  jq -nc \
+    --arg name "${chart_name}" \
+    --arg version "${version}" \
+    '{apiVersion: "v2", name: $name, version: $version, type: "application"}' \
+    > "${config_json}"
+
+  (
+    cd "${staging_dir}"
+    oras_run push \
+      "${REGISTRY_URL}/${repo_org}/${chart_name}:${version}" \
+      --config "chart-config.json:application/vnd.cncf.helm.config.v1+json" \
+      "${chart_tgz_name}:application/vnd.cncf.helm.chart.content.v1.tar+gzip" >/dev/null
+  )
+
+  rm -rf "${staging_dir}"
+}
+
+kubectl_run() {
+  local kubeconfig="$1"
+  shift
+  local merged_no_proxy="127.0.0.1,localhost"
+  if [[ -n "${NO_PROXY:-}" ]]; then
+    merged_no_proxy="${NO_PROXY},${merged_no_proxy}"
+  fi
+  NO_PROXY="${merged_no_proxy}" no_proxy="${merged_no_proxy}" \
+    kubectl --kubeconfig "${kubeconfig}" "$@"
+}
+
 nbi_onboard_package() {
   local pkg_name="$1"
   local repo_path="$2"
