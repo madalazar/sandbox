@@ -21,9 +21,7 @@ it-down:
 	bash scripts/down.sh
 
 it-test:
-	@echo "[it-test] Integration test suites ($(SUITES)) will be implemented in Ticket 04." >&2
-	@exit 1
+	SUITES="$(SUITES)" bash scripts/test.sh "$(SUITES)"
 
 it-logs:
-	@echo "[it-logs] Log collection will be implemented in Ticket 04." >&2
-	@exit 1
+	bash scripts/logs.sh

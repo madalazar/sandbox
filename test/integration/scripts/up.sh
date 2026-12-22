@@ -10,8 +10,17 @@ source "${IT_DIR}/versions.env"
 
 RUN_DIR="${IT_DIR}/run"
 CONFIG_DIR="${RUN_DIR}/config"
+PROFILE_DIR="${IT_DIR}/profile/${PROFILE}"
+COMPOSE_NODE_DIR="${RUN_DIR}/compose-node"
+COMPOSE_AGENT_CONFIG_DIR="${COMPOSE_NODE_DIR}/config"
+COMPOSE_AGENT_DATA_DIR="${COMPOSE_NODE_DIR}/data"
+FAKE_PQOS_DIR="${RUN_DIR}/fake-pqos"
+FAKE_PQOS_STATE="${FAKE_PQOS_DIR}/state.json"
+ENV_FILE="${RUN_DIR}/env.json"
 HTTPS_CA="${RUN_DIR}/pki/mis/certs/https-ca.crt"
 ZOT_CA="${RUN_DIR}/pki/zot/ca.crt"
+COMPOSE_NODE_CONTAINER="${IT_PROJECT_NAME}-compose-node"
+COMPOSE_DOCKER_HOST="tcp://127.0.0.1:${IT_COMPOSE_DOCKER_PORT}"
 
 log() { printf '[it-up] %s\n' "$*"; }
 die() { printf '[it-up] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -163,9 +172,208 @@ seed_busybox() {
   log "Pre-seeded library/busybox:${BUSYBOX_TAG} (and :latest) in zot."
 }
 
+render_compose_agent_config() {
+  log "Rendering Compose device agent configuration for profile '${PROFILE}'..."
+  mkdir -p \
+    "${COMPOSE_AGENT_CONFIG_DIR}/identity" \
+    "${COMPOSE_AGENT_CONFIG_DIR}/mis" \
+    "${COMPOSE_AGENT_DATA_DIR}" \
+    "${COMPOSE_NODE_DIR}/docker-certs.d/harbor.machine:${IT_ZOT_PORT}" \
+    "${FAKE_PQOS_DIR}"
+
+  cp "${ZOT_CA}" "${COMPOSE_NODE_DIR}/docker-certs.d/harbor.machine:${IT_ZOT_PORT}/ca.crt"
+  chmod 644 "${COMPOSE_NODE_DIR}/docker-certs.d/harbor.machine:${IT_ZOT_PORT}/ca.crt"
+
+  local base_device_id
+  base_device_id="$(jq -er '.properties.id' "${PROFILE_DIR}/capabilities.json")"
+  COMPOSE_DEVICE_ID="${base_device_id}-compose"
+
+  jq \
+    --arg id "${COMPOSE_DEVICE_ID}" \
+    '.properties.id = $id | .properties.supportedDeploymentTypes = ["compose"]' \
+    "${PROFILE_DIR}/capabilities.json" > "${COMPOSE_AGENT_CONFIG_DIR}/capabilities.json"
+
+  cp "${PROFILE_DIR}/host-topology.json" "${COMPOSE_AGENT_CONFIG_DIR}/host-topology.json"
+  cp "${RUN_DIR}/pki/agents/compose/authorized.json" "${COMPOSE_AGENT_CONFIG_DIR}/authorized.json"
+  cp "${RUN_DIR}/pki/agents/compose/payload-cert.pem" "${COMPOSE_AGENT_CONFIG_DIR}/identity/payload-cert.pem"
+  cp "${RUN_DIR}/pki/agents/compose/payload-key.pem" "${COMPOSE_AGENT_CONFIG_DIR}/identity/payload-key.pem"
+  cp "${RUN_DIR}/pki/agents/compose/https-ca.crt" "${COMPOSE_AGENT_CONFIG_DIR}/mis/https-ca.crt"
+
+  cat > "${COMPOSE_AGENT_CONFIG_DIR}/config.yaml" <<'EOF'
+logging:
+  level: DEBUG
+database:
+  dataDir: "/var/lib/margo/device-agent/data"
+miaf:
+  x509:
+    certPath: "./config/identity/payload-cert.pem"
+    keyPath: "./config/identity/payload-key.pem"
+  mis:
+    endpoint: "https://mis.margo.org:9443"
+    caPath: "./config/mis/https-ca.crt"
+    cacheInterval: 60
+  authzPath: "./config/authorized.json"
+wfm:
+  sbiUrl: https://symphony.machine:8084/v1alpha2/margo
+stateSeeking:
+  # Keep production default (15s) to avoid colliding with Symphony's 500ms
+  # delete-before-upsert window in MargoDatabase.UpsertDeploymentBundle.
+  interval: 15
+runtimes:
+  - type: DOCKER
+    docker:
+      url: unix:///var/run/docker.sock
+capabilities:
+  readFromFile: ./config/capabilities.json
+EOF
+
+  chmod 644 \
+    "${COMPOSE_AGENT_CONFIG_DIR}/config.yaml" \
+    "${COMPOSE_AGENT_CONFIG_DIR}/capabilities.json" \
+    "${COMPOSE_AGENT_CONFIG_DIR}/host-topology.json" \
+    "${COMPOSE_AGENT_CONFIG_DIR}/authorized.json" \
+    "${COMPOSE_AGENT_CONFIG_DIR}/identity/payload-cert.pem" \
+    "${COMPOSE_AGENT_CONFIG_DIR}/identity/payload-key.pem" \
+    "${COMPOSE_AGENT_CONFIG_DIR}/mis/https-ca.crt"
+}
+
+wait_for_compose_node_dockerd() {
+  log "Waiting for inner dockerd in ${COMPOSE_NODE_CONTAINER} (${COMPOSE_DOCKER_HOST})..."
+  local i
+  for i in $(seq 1 45); do
+    if DOCKER_HOST="${COMPOSE_DOCKER_HOST}" docker info >/dev/null 2>&1; then
+      log "Inner dockerd is ready on ${COMPOSE_DOCKER_HOST}."
+      return 0
+    fi
+    sleep 1
+  done
+  docker logs "${COMPOSE_NODE_CONTAINER}" >&2 || true
+  die "Inner dockerd in ${COMPOSE_NODE_CONTAINER} failed readiness probe on ${COMPOSE_DOCKER_HOST}"
+}
+
+start_compose_device() {
+  render_compose_agent_config
+
+  log "Starting ${COMPOSE_NODE_CONTAINER} (Docker-in-Docker)..."
+  compose_cmd up -d compose-node
+  wait_for_compose_node_dockerd
+
+  log "Updating CA trust store inside ${COMPOSE_NODE_CONTAINER}..."
+  docker exec "${COMPOSE_NODE_CONTAINER}" update-ca-certificates >/dev/null
+
+  log "Initializing fake pqos state (${FAKE_PQOS_STATE})..."
+  docker exec "${COMPOSE_NODE_CONTAINER}" pqos --iface=os --alloc-reset
+  [[ -s "${FAKE_PQOS_STATE}" ]] || die "Fake pqos did not create state file at ${FAKE_PQOS_STATE}"
+
+  log "Loading ${AGENT_IMAGE} into inner dockerd..."
+  docker save "${AGENT_IMAGE}" | docker exec -i "${COMPOSE_NODE_CONTAINER}" docker load >/dev/null
+
+  log "Launching unchanged docker-compose/docker-compose.yaml inside ${COMPOSE_NODE_CONTAINER}..."
+  docker exec \
+    -e "workload_Fleet_Management_Client_IMAGE_REF=${AGENT_IMAGE}" \
+    -w /opt/margo-agent \
+    "${COMPOSE_NODE_CONTAINER}" \
+    docker compose up -d
+}
+
+wait_for_compose_device_onboarded() {
+  log "Waiting for Compose device '${COMPOSE_DEVICE_ID}' to onboard with Symphony WFM..."
+
+  local expected_isolated expected_shared expected_l3_ki
+  expected_isolated="$(jq -er '[.cores[] | select(.type == "isolated")] | length' "${PROFILE_DIR}/host-topology.json")"
+  expected_shared="$(jq -er '[.cores[] | select(.type == "shared")] | length' "${PROFILE_DIR}/host-topology.json")"
+  expected_l3_ki="$(jq -er '.caches[] | select(.level == "L3") | .size_kb' "${PROFILE_DIR}/host-topology.json")"
+
+  local i devices_json dev_json onboard_state iso_cores shr_cores l3_size l3_excl
+  for i in $(seq 1 60); do
+    devices_json="$(curl --noproxy '*' --cacert "${HTTPS_CA}" -fsS \
+      "https://127.0.0.1:${IT_NBI_PORT}/v1alpha2/margo/nbi/v1/devices" 2>/dev/null || true)"
+    if [[ -n "${devices_json}" ]]; then
+      dev_json="$(jq -c --arg id "${COMPOSE_DEVICE_ID}" '.items[]? | select(.id == $id)' <<<"${devices_json}" 2>/dev/null || true)"
+      if [[ -n "${dev_json}" ]]; then
+        onboard_state="$(jq -r '.state.onboard // ""' <<<"${dev_json}")"
+        if [[ "${onboard_state}" == "ONBOARDED" ]]; then
+          iso_cores="$(jq -r '[.spec.capabilities.properties.cpus[]? | select(.type == "isolated") | .cores] | add // 0' <<<"${dev_json}")"
+          shr_cores="$(jq -r '[.spec.capabilities.properties.cpus[]? | select(.type == "shared") | .cores] | add // 0' <<<"${dev_json}")"
+          l3_size="$(jq -r '[.spec.capabilities.properties.cache[]? | select(.level == "L3") | .size] | first // ""' <<<"${dev_json}")"
+          l3_excl="$(jq -r '[.spec.capabilities.properties.cache[]? | select(.level == "L3") | (.allocationTypes // []) | index("exclusive") != null] | any' <<<"${dev_json}")"
+
+          if [[ "${iso_cores}" == "${expected_isolated}" ]] \
+            && [[ "${shr_cores}" == "${expected_shared}" ]] \
+            && [[ "${l3_size}" == "${expected_l3_ki}Ki" ]] \
+            && [[ "${l3_excl}" == "true" ]]; then
+            log "Compose device '${COMPOSE_DEVICE_ID}' is ONBOARDED with ${PROFILE} capabilities (isolated=${iso_cores}, shared=${shr_cores}, L3=${l3_size})."
+            return 0
+          fi
+
+          die "Compose device '${COMPOSE_DEVICE_ID}' onboarded with mismatched capabilities: isolated=${iso_cores} (want ${expected_isolated}), shared=${shr_cores} (want ${expected_shared}), L3=${l3_size} exclusive=${l3_excl} (want ${expected_l3_ki}Ki)"
+        fi
+        if [[ "${onboard_state}" == "FAILED" ]]; then
+          docker exec "${COMPOSE_NODE_CONTAINER}" docker logs workload-fleet-management-client >&2 || true
+          die "Compose device '${COMPOSE_DEVICE_ID}' onboarding transitioned to FAILED"
+        fi
+      fi
+    fi
+    sleep 1
+  done
+
+  docker exec "${COMPOSE_NODE_CONTAINER}" docker logs workload-fleet-management-client >&2 || true
+  die "Timed out waiting for Compose device '${COMPOSE_DEVICE_ID}' to onboard with Symphony WFM"
+}
+
+write_env_descriptor() {
+  log "Writing Environment Descriptor to ${ENV_FILE}..."
+  local isolated_cpus shared_cpus l3_ways way_size_ki max_clos
+  isolated_cpus="$(jq -c '[.cores[] | select(.type == "isolated") | .id] | sort' "${PROFILE_DIR}/host-topology.json")"
+  shared_cpus="$(jq -c '[.cores[] | select(.type == "shared") | .id] | sort' "${PROFILE_DIR}/host-topology.json")"
+  l3_ways="$(jq -er '.caches[] | select(.level == "L3") | .ways' "${PROFILE_DIR}/host-topology.json")"
+  way_size_ki="$(jq -er '.caches[] | select(.level == "L3") | .way_size_kb' "${PROFILE_DIR}/host-topology.json")"
+  max_clos="$(jq -er '.max_clos' "${PROFILE_DIR}/host-topology.json")"
+
+  jq -n \
+    --arg nbiUrl "https://127.0.0.1:${IT_NBI_PORT}" \
+    --arg caCert "${HTTPS_CA}" \
+    --arg regUrl "127.0.0.1:${IT_ZOT_PORT}" \
+    --arg regAlias "harbor.machine:${IT_ZOT_PORT}" \
+    --arg regCa "${ZOT_CA}" \
+    --arg profName "${PROFILE}" \
+    --argjson isolatedCpus "${isolated_cpus}" \
+    --argjson sharedCpus "${shared_cpus}" \
+    --argjson l3Ways "${l3_ways}" \
+    --argjson waySizeKi "${way_size_ki}" \
+    --argjson maxClos "${max_clos}" \
+    --arg composeId "${COMPOSE_DEVICE_ID}" \
+    --arg dockerHost "${COMPOSE_DOCKER_HOST}" \
+    --arg fakePqosState "${FAKE_PQOS_STATE}" \
+    '{
+      nbiUrl: $nbiUrl,
+      caCert: $caCert,
+      registry: {
+        url: $regUrl,
+        alias: $regAlias,
+        caCert: $regCa
+      },
+      profile: {
+        name: $profName,
+        isolatedCpus: $isolatedCpus,
+        sharedCpus: $sharedCpus,
+        l3Ways: $l3Ways,
+        waySizeKi: $waySizeKi,
+        maxClos: $maxClos
+      },
+      devices: {
+        compose: {
+          id: $composeId,
+          dockerHost: $dockerHost,
+          fakePqosState: $fakePqosState
+        }
+      }
+    }' > "${ENV_FILE}"
+}
+
 main() {
   log "Validating Device Profile '${PROFILE}'..."
-  bash "${SCRIPT_DIR}/validate-profile.sh" "${IT_DIR}/profile/${PROFILE}"
+  bash "${SCRIPT_DIR}/validate-profile.sh" "${PROFILE_DIR}"
 
   check_prereqs
   render_configs
@@ -180,10 +388,16 @@ main() {
   wait_for_symphony
   seed_busybox
 
-  log "Manager stack is UP and healthy on Docker network '${IT_NETWORK_NAME}'."
+  start_compose_device
+  wait_for_compose_device_onboarded
+  write_env_descriptor
+
+  log "Virtual Lane is UP and healthy on Docker network '${IT_NETWORK_NAME}'."
   log "  MIS        : https://127.0.0.1:${IT_MIS_PORT} (alias: mis.margo.org:9443)"
   log "  Symphony   : NBI https://127.0.0.1:${IT_NBI_PORT}, SBI mTLS 127.0.0.1:${IT_SBI_PORT} (alias: symphony.machine)"
   log "  zot        : https://127.0.0.1:${IT_ZOT_PORT} (alias: harbor.machine:8443)"
+  log "  Compose    : id=${COMPOSE_DEVICE_ID}, dockerHost=${COMPOSE_DOCKER_HOST}"
+  log "  Descriptor : ${ENV_FILE}"
 }
 
 main "$@"
