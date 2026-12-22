@@ -1,0 +1,57 @@
+apiVersion: v1
+id: vl-pinning-overcap-helm
+metadata:
+  name: Virtual Lane Pinning Over-Capacity Helm
+  description: Three-component synthetic busybox Helm negative fixture requesting 3 isolated performance cores (exceeding ci-4cpu's 2 isolated cores)
+  version: 0.1.0
+deploymentProfiles:
+  - type: helm
+    id: vl-pinning-overcap-helm-profile
+    components:
+      - name: worker-a
+        properties:
+          repository: {{COMPONENT_A_REPO}}
+          revision: {{COMPONENT_A_REVISION}}
+          wait: false
+        deviceConstraints:
+          capacityRequirements:
+            cpu:
+              - name: worker-a
+                cores: 1
+                class: performance
+                type: isolated
+                architectures:
+                  - amd64
+      - name: worker-b
+        properties:
+          repository: {{COMPONENT_B_REPO}}
+          revision: {{COMPONENT_B_REVISION}}
+          wait: false
+        deviceConstraints:
+          capacityRequirements:
+            cpu:
+              - name: worker-b
+                cores: 1
+                class: performance
+                type: isolated
+                architectures:
+                  - amd64
+      - name: worker-c
+        properties:
+          repository: {{COMPONENT_C_REPO}}
+          revision: {{COMPONENT_C_REVISION}}
+          wait: false
+        deviceConstraints:
+          capacityRequirements:
+            cpu:
+              - name: worker-c
+                cores: 1
+                class: performance
+                type: isolated
+                architectures:
+                  - amd64
+    deviceConstraints:
+      capacityRequirements:
+        memory:
+          size: 192Mi
+        storage: 192Mi

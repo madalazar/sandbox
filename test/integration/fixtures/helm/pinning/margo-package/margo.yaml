@@ -1,0 +1,43 @@
+apiVersion: v1
+id: vl-pinning-helm
+metadata:
+  name: Virtual Lane Pinning Helm
+  description: Two-component synthetic busybox Helm application requesting 1 isolated performance core per component
+  version: 0.1.0
+deploymentProfiles:
+  - type: helm
+    id: vl-pinning-helm-profile
+    components:
+      - name: worker-a
+        properties:
+          repository: {{COMPONENT_A_REPO}}
+          revision: {{COMPONENT_A_REVISION}}
+          wait: false
+        deviceConstraints:
+          capacityRequirements:
+            cpu:
+              - name: worker-a
+                cores: 1
+                class: performance
+                type: isolated
+                architectures:
+                  - amd64
+      - name: worker-b
+        properties:
+          repository: {{COMPONENT_B_REPO}}
+          revision: {{COMPONENT_B_REVISION}}
+          wait: false
+        deviceConstraints:
+          capacityRequirements:
+            cpu:
+              - name: worker-b
+                cores: 1
+                class: performance
+                type: isolated
+                architectures:
+                  - amd64
+    deviceConstraints:
+      capacityRequirements:
+        memory:
+          size: 128Mi
+        storage: 128Mi
