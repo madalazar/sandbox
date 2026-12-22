@@ -22,11 +22,18 @@ _detect_arch() {
 }
 
 ensure_k3d() {
-  local arch target url tmp
+  local arch target existing url tmp
   arch="$(_detect_arch)"
   target="${_ENSURE_BIN_DIR}/k3d"
 
   if [[ -x "${target}" ]] && "${target}" version 2>/dev/null | grep -q "${K3D_VERSION}"; then
+    return 0
+  fi
+
+  existing="$(command -v k3d 2>/dev/null || true)"
+  if [[ -n "${existing}" && "${existing}" != "${target}" ]] \
+    && "${existing}" version 2>/dev/null | grep -q "${K3D_VERSION}"; then
+    rm -f "${target}"
     return 0
   fi
 
@@ -45,11 +52,18 @@ ensure_k3d() {
 }
 
 ensure_kubectl() {
-  local arch target url tmp
+  local arch target existing url tmp
   arch="$(_detect_arch)"
   target="${_ENSURE_BIN_DIR}/kubectl"
 
   if [[ -x "${target}" ]] && "${target}" version --client 2>/dev/null | grep -q "${KUBECTL_VERSION}"; then
+    return 0
+  fi
+
+  existing="$(command -v kubectl 2>/dev/null || true)"
+  if [[ -n "${existing}" && "${existing}" != "${target}" ]] \
+    && "${existing}" version --client 2>/dev/null | grep -q "${KUBECTL_VERSION}"; then
+    rm -f "${target}"
     return 0
   fi
 

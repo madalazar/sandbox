@@ -26,12 +26,15 @@ if [[ -d "${ARTIFACTS_DIR}" ]]; then
     rm -rf "${ARTIFACTS_DIR}" || true
   fi
 fi
-mkdir -p "${ARTIFACTS_DIR}/compose-agent-db"
+mkdir -p "${ARTIFACTS_DIR}/compose-agent-db" "${ARTIFACTS_DIR}/helm-agent-db"
 
 log "Collecting Virtual Lane diagnostics into ${ARTIFACTS_DIR}..."
 
-# 1. Outer Docker container status
-docker ps -a --filter "name=^${IT_PROJECT_NAME}-" --no-trunc > "${ARTIFACTS_DIR}/outer-ps.txt" 2>&1 || true
+# 1. Outer Docker container status (including k3d cluster containers)
+docker ps -a \
+  --filter "name=^${IT_PROJECT_NAME}-" \
+  --filter "name=^k3d-${IT_PROJECT_NAME}-" \
+  --no-trunc > "${ARTIFACTS_DIR}/outer-ps.txt" 2>&1 || true
 
 # 2. Manager stack and compose-node container logs
 for svc in mis symphony-api zot redis compose-node; do
@@ -82,6 +85,15 @@ if [[ -s "${HELM_KUBECONFIG}" ]] && command -v kubectl >/dev/null 2>&1; then
   if [[ ! -s "${ARTIFACTS_DIR}/helm-agent.log" ]]; then
     kctl -n default logs --timestamps deploy/workload-fleet-management-client-deploy --all-containers=true --tail=-1 \
       > "${ARTIFACTS_DIR}/helm-agent.log" 2>&1 || true
+  fi
+
+  helm_agent_pod="$(kctl -n default get pods -l app=workload-fleet-management-client-pod \
+    -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  if [[ -n "${helm_agent_pod}" ]]; then
+    kctl -n default exec "${helm_agent_pod}" -- sh -c 'ls -laR /data' \
+      > "${ARTIFACTS_DIR}/helm-agent-db-files.txt" 2>&1 || true
+    kctl -n default cp "${helm_agent_pod}:/data" "${ARTIFACTS_DIR}/helm-agent-db" \
+      >/dev/null 2>&1 || true
   fi
 
   nri_pod="$(kctl -n kube-system get pods -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null \

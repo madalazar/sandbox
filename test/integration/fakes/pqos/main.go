@@ -2,16 +2,19 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"strconv"
 )
 
 const (
-	EnvTopologyPath     = "FAKE_PQOS_TOPOLOGY"
-	EnvStatePath        = "FAKE_PQOS_STATE"
+	// EnvTopologyPath is the environment variable overriding the host topology JSON file path.
+	EnvTopologyPath = "FAKE_PQOS_TOPOLOGY"
+	// EnvStatePath is the environment variable overriding the persisted fake pqos state file path.
+	EnvStatePath = "FAKE_PQOS_STATE"
+	// DefaultTopologyPath is the default path to the host topology JSON file inside compose-node.
 	DefaultTopologyPath = "/etc/margo-it/host-topology.json"
-	DefaultStatePath    = "/var/lib/fake-pqos/state.json"
+	// DefaultStatePath is the default path to the persisted fake pqos state JSON file.
+	DefaultStatePath = "/var/lib/fake-pqos/state.json"
 )
 
 // Config configures the fake pqos execution paths.
@@ -36,7 +39,7 @@ func configFromEnv() Config {
 }
 
 // Run executes the fake pqos CLI with the provided arguments and configuration.
-func Run(args []string, cfg Config, stdout, stderr io.Writer) error {
+func Run(args []string, cfg Config) error {
 	if cfg.TopologyPath == "" {
 		cfg.TopologyPath = DefaultTopologyPath
 	}
@@ -82,7 +85,7 @@ func Run(args []string, cfg Config, stdout, stderr io.Writer) error {
 }
 
 func main() {
-	if err := Run(os.Args[1:], configFromEnv(), os.Stdout, os.Stderr); err != nil {
+	if err := Run(os.Args[1:], configFromEnv()); err != nil {
 		fmt.Fprintf(os.Stderr, "fake-pqos: %v\n", err)
 		os.Exit(1)
 	}

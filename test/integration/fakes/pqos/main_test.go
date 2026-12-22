@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -62,15 +63,12 @@ func TestRunApplyPersistsClassMaskAndCoreAssoc(t *testing.T) {
 	topoPath := writeTestTopology(t, ci4CPUTopologyJSON)
 	statePath := filepath.Join(t.TempDir(), "nested", "state.json")
 
-	var stdout, stderr bytes.Buffer
 	err := Run(
 		[]string{"--iface=os", "--alloc-class=llc@0:1=0x3", "--alloc-assoc=core:1=2-3"},
 		Config{TopologyPath: topoPath, StatePath: statePath},
-		&stdout,
-		&stderr,
 	)
 	if err != nil {
-		t.Fatalf("Run failed: %v (stderr=%q)", err, stderr.String())
+		t.Fatalf("Run failed: %v", err)
 	}
 
 	st := readTestState(t, statePath)
@@ -103,11 +101,10 @@ func TestRunResetAndStatePersistenceFlows(t *testing.T) {
 		statePath := filepath.Join(t.TempDir(), "state.json")
 		cfg := Config{TopologyPath: topoPath, StatePath: statePath}
 
-		var stdout, stderr bytes.Buffer
-		if err := Run([]string{"--iface=os", "--alloc-class=llc@0:1=0x3", "--alloc-assoc=core:1=2"}, cfg, &stdout, &stderr); err != nil {
+		if err := Run([]string{"--iface=os", "--alloc-class=llc@0:1=0x3", "--alloc-assoc=core:1=2"}, cfg); err != nil {
 			t.Fatalf("apply failed: %v", err)
 		}
-		if err := Run([]string{"--iface=os", "--alloc-class=llc@0:1=0xFF", "--alloc-assoc=core:0=2"}, cfg, &stdout, &stderr); err != nil {
+		if err := Run([]string{"--iface=os", "--alloc-class=llc@0:1=0xFF", "--alloc-assoc=core:0=2"}, cfg); err != nil {
 			t.Fatalf("reset failed: %v", err)
 		}
 
@@ -129,11 +126,10 @@ func TestRunResetAndStatePersistenceFlows(t *testing.T) {
 		statePath := filepath.Join(t.TempDir(), "state.json")
 		cfg := Config{TopologyPath: topoPath, StatePath: statePath}
 
-		var stdout, stderr bytes.Buffer
-		if err := Run([]string{"--iface=msr", "--alloc-class=llc@0:2=0xF0", "--alloc-assoc=core:2=3"}, cfg, &stdout, &stderr); err != nil {
+		if err := Run([]string{"--iface=msr", "--alloc-class=llc@0:2=0xF0", "--alloc-assoc=core:2=3"}, cfg); err != nil {
 			t.Fatalf("apply failed: %v", err)
 		}
-		if err := Run([]string{"--iface=msr", "--alloc-class=llc@0:2=0xff"}, cfg, &stdout, &stderr); err != nil {
+		if err := Run([]string{"--iface=msr", "--alloc-class=llc@0:2=0xff"}, cfg); err != nil {
 			t.Fatalf("reset without cpuset failed: %v", err)
 		}
 
@@ -154,14 +150,13 @@ func TestRunResetAndStatePersistenceFlows(t *testing.T) {
 		statePath := filepath.Join(t.TempDir(), "state.json")
 		cfg := Config{TopologyPath: topoPath, StatePath: statePath}
 
-		var stdout, stderr bytes.Buffer
-		if err := Run([]string{"--iface=os", "--alloc-class=llc@0:1=0x3", "--alloc-assoc=core:1=2"}, cfg, &stdout, &stderr); err != nil {
+		if err := Run([]string{"--iface=os", "--alloc-class=llc@0:1=0x3", "--alloc-assoc=core:1=2"}, cfg); err != nil {
 			t.Fatalf("apply cos 1 failed: %v", err)
 		}
-		if err := Run([]string{"--iface=os", "--alloc-class=llc@0:2=0xC", "--alloc-assoc=core:2=3"}, cfg, &stdout, &stderr); err != nil {
+		if err := Run([]string{"--iface=os", "--alloc-class=llc@0:2=0xC", "--alloc-assoc=core:2=3"}, cfg); err != nil {
 			t.Fatalf("apply cos 2 failed: %v", err)
 		}
-		if err := Run([]string{"--iface=os", "--alloc-class=llc@0:1=0xFF", "--alloc-assoc=core:0=2"}, cfg, &stdout, &stderr); err != nil {
+		if err := Run([]string{"--iface=os", "--alloc-class=llc@0:1=0xFF", "--alloc-assoc=core:0=2"}, cfg); err != nil {
 			t.Fatalf("release cos 1 failed: %v", err)
 		}
 
@@ -191,14 +186,13 @@ func TestRunResetAndStatePersistenceFlows(t *testing.T) {
 			statePath := filepath.Join(t.TempDir(), "state.json")
 			cfg := Config{TopologyPath: topoPath, StatePath: statePath}
 
-			var stdout, stderr bytes.Buffer
-			if err := Run([]string{"--iface=os", "--alloc-class=llc@0:1=0x3", "--alloc-assoc=core:1=2"}, cfg, &stdout, &stderr); err != nil {
+			if err := Run([]string{"--iface=os", "--alloc-class=llc@0:1=0x3", "--alloc-assoc=core:1=2"}, cfg); err != nil {
 				t.Fatalf("apply cos 1 failed: %v", err)
 			}
-			if err := Run([]string{"--iface=os", "--alloc-class=llc@0:2=0xC", "--alloc-assoc=core:2=3"}, cfg, &stdout, &stderr); err != nil {
+			if err := Run([]string{"--iface=os", "--alloc-class=llc@0:2=0xC", "--alloc-assoc=core:2=3"}, cfg); err != nil {
 				t.Fatalf("apply cos 2 failed: %v", err)
 			}
-			if err := Run(resetArgs, cfg, &stdout, &stderr); err != nil {
+			if err := Run(resetArgs, cfg); err != nil {
 				t.Fatalf("full reset %v failed: %v", resetArgs, err)
 			}
 
@@ -267,9 +261,8 @@ func TestRunValidMasksAndMultiCacheTopologies(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				topoPath := writeTestTopology(t, ci4CPUTopologyJSON)
 				statePath := filepath.Join(t.TempDir(), "state.json")
-				var stdout, stderr bytes.Buffer
 
-				if err := Run(tc.args, Config{TopologyPath: topoPath, StatePath: statePath}, &stdout, &stderr); err != nil {
+				if err := Run(tc.args, Config{TopologyPath: topoPath, StatePath: statePath}); err != nil {
 					t.Fatalf("Run(%v) unexpected error: %v", tc.args, err)
 				}
 				st := readTestState(t, statePath)
@@ -295,12 +288,10 @@ func TestRunValidMasksAndMultiCacheTopologies(t *testing.T) {
 		}`
 		topoPath := writeTestTopology(t, topo64)
 		statePath := filepath.Join(t.TempDir(), "state.json")
-		var stdout, stderr bytes.Buffer
 
 		err := Run(
 			[]string{"--iface=os", "--alloc-class=llc@0:1=0xFFFFFFFFFFFFFFFF", "--alloc-assoc=core:1=1"},
 			Config{TopologyPath: topoPath, StatePath: statePath},
-			&stdout, &stderr,
 		)
 		if err != nil {
 			t.Fatalf("64-way full mask failed: %v", err)
@@ -323,95 +314,97 @@ func TestRunValidMasksAndMultiCacheTopologies(t *testing.T) {
 		}`
 		topoPath := writeTestTopology(t, multiTopo)
 		statePath := filepath.Join(t.TempDir(), "state.json")
-		var stdout, stderr bytes.Buffer
 
 		// Valid on cache 1 with core 5
 		if err := Run(
 			[]string{"--iface=os", "--alloc-class=llc@1:1=0xF", "--alloc-assoc=core:1=5"},
 			Config{TopologyPath: topoPath, StatePath: statePath},
-			&stdout, &stderr,
 		); err != nil {
 			t.Fatalf("valid cache 1 apply failed: %v", err)
 		}
 
 		// Invalid: cache 0 with core 5 (which belongs to cache 1)
-		if err := Run(
+		err := Run(
 			[]string{"--iface=os", "--alloc-class=llc@0:1=0x3", "--alloc-assoc=core:1=5"},
 			Config{TopologyPath: topoPath, StatePath: statePath},
-			&stdout, &stderr,
-		); err == nil {
+		)
+		if err == nil {
 			t.Fatal("expected error associating core 5 with cache 0, got nil")
+		}
+		if wantErr := "not associated with L3 cache"; !strings.Contains(err.Error(), wantErr) {
+			t.Fatalf("error = %q, want substring %q", err.Error(), wantErr)
 		}
 	})
 }
 
 func TestRunRejectsInvalidMasksCosAndArguments(t *testing.T) {
 	cases := []struct {
-		name string
-		args []string
+		name    string
+		args    []string
+		wantErr string
 	}{
 		// Invalid masks
-		{name: "zero mask 0x0", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x0"}},
-		{name: "zero mask 0x00", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x00"}},
-		{name: "non-contiguous mask 0x5", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x5"}},
-		{name: "non-contiguous mask 0x9", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x9"}},
-		{name: "non-contiguous mask 0xA", args: []string{"--iface=os", "--alloc-class=llc@0:1=0xA"}},
-		{name: "non-contiguous mask 0x81", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x81"}},
-		{name: "non-contiguous mask 0xDB", args: []string{"--iface=os", "--alloc-class=llc@0:1=0xDB"}},
-		{name: "mask exceeds 8 ways (0x100)", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x100"}},
-		{name: "mask exceeds 8 ways (0x1FF)", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x1FF"}},
-		{name: "mask exceeds 8 ways (0xFFF)", args: []string{"--iface=os", "--alloc-class=llc@0:1=0xFFF"}},
-		{name: "mask overflows uint64", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x10000000000000000"}},
-		{name: "mask missing 0x prefix", args: []string{"--iface=os", "--alloc-class=llc@0:1=FF"}},
-		{name: "mask empty after 0x", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x"}},
-		{name: "mask with invalid hex char", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x3G"}},
-		{name: "mask with underscore", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x0_3"}},
+		{name: "zero mask 0x0", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x0"}, wantErr: "must be non-zero"},
+		{name: "zero mask 0x00", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x00"}, wantErr: "must be non-zero"},
+		{name: "non-contiguous mask 0x5", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x5"}, wantErr: "is not contiguous"},
+		{name: "non-contiguous mask 0x9", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x9"}, wantErr: "is not contiguous"},
+		{name: "non-contiguous mask 0xA", args: []string{"--iface=os", "--alloc-class=llc@0:1=0xA"}, wantErr: "is not contiguous"},
+		{name: "non-contiguous mask 0x81", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x81"}, wantErr: "is not contiguous"},
+		{name: "non-contiguous mask 0xDB", args: []string{"--iface=os", "--alloc-class=llc@0:1=0xDB"}, wantErr: "is not contiguous"},
+		{name: "mask exceeds 8 ways (0x100)", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x100"}, wantErr: "exceeds 8 configured L3 ways"},
+		{name: "mask exceeds 8 ways (0x1FF)", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x1FF"}, wantErr: "exceeds 8 configured L3 ways"},
+		{name: "mask exceeds 8 ways (0xFFF)", args: []string{"--iface=os", "--alloc-class=llc@0:1=0xFFF"}, wantErr: "exceeds 8 configured L3 ways"},
+		{name: "mask overflows uint64", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x10000000000000000"}, wantErr: "invalid hex mask"},
+		{name: "mask missing 0x prefix", args: []string{"--iface=os", "--alloc-class=llc@0:1=FF"}, wantErr: "must be 0x-prefixed hex"},
+		{name: "mask empty after 0x", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x"}, wantErr: "must be 0x-prefixed hex"},
+		{name: "mask with invalid hex char", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x3G"}, wantErr: "contains invalid hex character"},
+		{name: "mask with underscore", args: []string{"--iface=os", "--alloc-class=llc@0:1=0x0_3"}, wantErr: "contains invalid hex character"},
 
 		// Invalid COS & cache ID & CPU bounds
-		{name: "unknown cache id", args: []string{"--iface=os", "--alloc-class=llc@99:1=0x3"}},
-		{name: "cos equals max_clos in alloc-class", args: []string{"--iface=os", "--alloc-class=llc@0:4=0x3"}},
-		{name: "cos exceeds max_clos in alloc-class", args: []string{"--iface=os", "--alloc-class=llc@0:10=0x3"}},
-		{name: "cos equals max_clos in alloc-assoc", args: []string{"--iface=os", "--alloc-assoc=core:4=2"}},
-		{name: "negative cos in alloc-class", args: []string{"--iface=os", "--alloc-class=llc@0:-1=0x3"}},
-		{name: "negative cos in alloc-assoc", args: []string{"--iface=os", "--alloc-assoc=core:-1=2"}},
-		{name: "cpu not in host topology", args: []string{"--iface=os", "--alloc-assoc=core:1=9"}},
+		{name: "unknown cache id", args: []string{"--iface=os", "--alloc-class=llc@99:1=0x3"}, wantErr: "unknown L3 cache id"},
+		{name: "cos equals max_clos in alloc-class", args: []string{"--iface=os", "--alloc-class=llc@0:4=0x3"}, wantErr: "out of range [0, 4)"},
+		{name: "cos exceeds max_clos in alloc-class", args: []string{"--iface=os", "--alloc-class=llc@0:10=0x3"}, wantErr: "out of range [0, 4)"},
+		{name: "cos equals max_clos in alloc-assoc", args: []string{"--iface=os", "--alloc-assoc=core:4=2"}, wantErr: "out of range [0, 4)"},
+		{name: "negative cos in alloc-class", args: []string{"--iface=os", "--alloc-class=llc@0:-1=0x3"}, wantErr: "invalid cos id"},
+		{name: "negative cos in alloc-assoc", args: []string{"--iface=os", "--alloc-assoc=core:-1=2"}, wantErr: "invalid cos id"},
+		{name: "cpu not in host topology", args: []string{"--iface=os", "--alloc-assoc=core:1=9"}, wantErr: "not present in host topology"},
 
 		// Invalid or unknown CLI arguments
-		{name: "no args", args: nil},
-		{name: "only iface without operation", args: []string{"--iface=os"}},
-		{name: "unknown long flag", args: []string{"--iface=os", "--unknown=1"}},
-		{name: "unknown short flag", args: []string{"-x"}},
-		{name: "positional argument", args: []string{"apply"}},
-		{name: "empty argument", args: []string{""}},
-		{name: "invalid iface value", args: []string{"--iface=bad", "--alloc-class=llc@0:1=0x3"}},
-		{name: "empty iface value", args: []string{"--iface=", "--alloc-class=llc@0:1=0x3"}},
-		{name: "iface without equals", args: []string{"--iface", "os", "--alloc-class=llc@0:1=0x3"}},
-		{name: "duplicate iface", args: []string{"--iface=os", "--iface=msr", "--alloc-class=llc@0:1=0x3"}},
-		{name: "duplicate alloc-class", args: []string{"--alloc-class=llc@0:1=0x3", "--alloc-class=llc@0:2=0xC"}},
-		{name: "duplicate alloc-assoc", args: []string{"--alloc-assoc=core:1=2", "--alloc-assoc=core:2=3"}},
-		{name: "duplicate reset flag", args: []string{"--alloc-reset", "-R"}},
-		{name: "reset combined with alloc-class", args: []string{"--alloc-reset", "--alloc-class=llc@0:1=0x3"}},
-		{name: "reset combined with alloc-assoc", args: []string{"-R", "--alloc-assoc=core:1=2"}},
+		{name: "no args", args: nil, wantErr: "no arguments provided"},
+		{name: "only iface without operation", args: []string{"--iface=os"}, wantErr: "missing operation flag"},
+		{name: "unknown long flag", args: []string{"--iface=os", "--unknown=1"}, wantErr: "unknown or malformed argument"},
+		{name: "unknown short flag", args: []string{"-x"}, wantErr: "unknown or malformed argument"},
+		{name: "positional argument", args: []string{"apply"}, wantErr: "unknown or malformed argument"},
+		{name: "empty argument", args: []string{""}, wantErr: "unknown or malformed argument"},
+		{name: "invalid iface value", args: []string{"--iface=bad", "--alloc-class=llc@0:1=0x3"}, wantErr: "invalid --iface value"},
+		{name: "empty iface value", args: []string{"--iface=", "--alloc-class=llc@0:1=0x3"}, wantErr: "invalid --iface value"},
+		{name: "iface without equals", args: []string{"--iface", "os", "--alloc-class=llc@0:1=0x3"}, wantErr: "unknown or malformed argument"},
+		{name: "duplicate iface", args: []string{"--iface=os", "--iface=msr", "--alloc-class=llc@0:1=0x3"}, wantErr: "duplicate --iface flag"},
+		{name: "duplicate alloc-class", args: []string{"--alloc-class=llc@0:1=0x3", "--alloc-class=llc@0:2=0xC"}, wantErr: "duplicate --alloc-class flag"},
+		{name: "duplicate alloc-assoc", args: []string{"--alloc-assoc=core:1=2", "--alloc-assoc=core:2=3"}, wantErr: "duplicate --alloc-assoc flag"},
+		{name: "duplicate reset flag", args: []string{"--alloc-reset", "-R"}, wantErr: "duplicate reset flag"},
+		{name: "reset combined with alloc-class", args: []string{"--alloc-reset", "--alloc-class=llc@0:1=0x3"}, wantErr: "cannot be combined"},
+		{name: "reset combined with alloc-assoc", args: []string{"-R", "--alloc-assoc=core:1=2"}, wantErr: "cannot be combined"},
 
 		// Malformed --alloc-class syntax
-		{name: "alloc-class missing llc@ prefix", args: []string{"--alloc-class=0:1=0x3"}},
-		{name: "alloc-class empty cache id", args: []string{"--alloc-class=llc@:1=0x3"}},
-		{name: "alloc-class missing colon", args: []string{"--alloc-class=llc@01=0x3"}},
-		{name: "alloc-class extra colon", args: []string{"--alloc-class=llc@0:1:2=0x3"}},
-		{name: "alloc-class missing equals", args: []string{"--alloc-class=llc@0:1"}},
-		{name: "alloc-class extra equals", args: []string{"--alloc-class=llc@0:1=0x3=0x4"}},
-		{name: "alloc-class non-numeric cos", args: []string{"--alloc-class=llc@0:abc=0x3"}},
+		{name: "alloc-class missing llc@ prefix", args: []string{"--alloc-class=0:1=0x3"}, wantErr: "expected llc@<cache>:<cos>=<mask>"},
+		{name: "alloc-class empty cache id", args: []string{"--alloc-class=llc@:1=0x3"}, wantErr: "expected llc@<cache>:<cos>=<mask>"},
+		{name: "alloc-class missing colon", args: []string{"--alloc-class=llc@01=0x3"}, wantErr: "expected llc@<cache>:<cos>=<mask>"},
+		{name: "alloc-class extra colon", args: []string{"--alloc-class=llc@0:1:2=0x3"}, wantErr: "expected llc@<cache>:<cos>=<mask>"},
+		{name: "alloc-class missing equals", args: []string{"--alloc-class=llc@0:1"}, wantErr: "expected llc@<cache>:<cos>=<mask>"},
+		{name: "alloc-class extra equals", args: []string{"--alloc-class=llc@0:1=0x3=0x4"}, wantErr: "expected llc@<cache>:<cos>=<mask>"},
+		{name: "alloc-class non-numeric cos", args: []string{"--alloc-class=llc@0:abc=0x3"}, wantErr: "invalid cos id"},
 
 		// Malformed --alloc-assoc syntax
-		{name: "alloc-assoc missing core: prefix", args: []string{"--alloc-assoc=1=2"}},
-		{name: "alloc-assoc missing equals", args: []string{"--alloc-assoc=core:1"}},
-		{name: "alloc-assoc extra equals", args: []string{"--alloc-assoc=core:1=2=3"}},
-		{name: "alloc-assoc empty cpuset", args: []string{"--alloc-assoc=core:1="}},
-		{name: "alloc-assoc trailing comma", args: []string{"--alloc-assoc=core:1=2,"}},
-		{name: "alloc-assoc leading comma", args: []string{"--alloc-assoc=core:1=,2"}},
-		{name: "alloc-assoc reversed range", args: []string{"--alloc-assoc=core:1=3-2"}},
-		{name: "alloc-assoc triple range", args: []string{"--alloc-assoc=core:1=1-2-3"}},
-		{name: "alloc-assoc non-numeric cpu", args: []string{"--alloc-assoc=core:1=a"}},
+		{name: "alloc-assoc missing core: prefix", args: []string{"--alloc-assoc=1=2"}, wantErr: "expected core:<cos>=<cpuset>"},
+		{name: "alloc-assoc missing equals", args: []string{"--alloc-assoc=core:1"}, wantErr: "expected core:<cos>=<cpuset>"},
+		{name: "alloc-assoc extra equals", args: []string{"--alloc-assoc=core:1=2=3"}, wantErr: "expected core:<cos>=<cpuset>"},
+		{name: "alloc-assoc empty cpuset", args: []string{"--alloc-assoc=core:1="}, wantErr: "expected core:<cos>=<cpuset>"},
+		{name: "alloc-assoc trailing comma", args: []string{"--alloc-assoc=core:1=2,"}, wantErr: "empty entry"},
+		{name: "alloc-assoc leading comma", args: []string{"--alloc-assoc=core:1=,2"}, wantErr: "empty entry"},
+		{name: "alloc-assoc reversed range", args: []string{"--alloc-assoc=core:1=3-2"}, wantErr: "end < start"},
+		{name: "alloc-assoc triple range", args: []string{"--alloc-assoc=core:1=1-2-3"}, wantErr: "malformed cpuset range"},
+		{name: "alloc-assoc non-numeric cpu", args: []string{"--alloc-assoc=core:1=a"}, wantErr: "malformed cpuset entry"},
 	}
 
 	topoPath := writeTestTopology(t, ci4CPUTopologyJSON)
@@ -419,11 +412,13 @@ func TestRunRejectsInvalidMasksCosAndArguments(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			statePath := filepath.Join(t.TempDir(), "state.json")
-			var stdout, stderr bytes.Buffer
 
-			err := Run(tc.args, Config{TopologyPath: topoPath, StatePath: statePath}, &stdout, &stderr)
+			err := Run(tc.args, Config{TopologyPath: topoPath, StatePath: statePath})
 			if err == nil {
-				t.Fatalf("Run(%v) expected error, got nil", tc.args)
+				t.Fatalf("Run(%v) expected error containing %q, got nil", tc.args, tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("Run(%v) error = %q, want substring %q", tc.args, err.Error(), tc.wantErr)
 			}
 			if _, statErr := os.Stat(statePath); !os.IsNotExist(statErr) {
 				t.Fatalf("state file %s should not be created on rejected command", statePath)
@@ -437,13 +432,14 @@ func TestRunRejectsInvalidTopology(t *testing.T) {
 		name     string
 		topology string
 		missing  bool
+		wantErr  string
 	}{
-		{name: "missing topology file", missing: true},
-		{name: "corrupt json", topology: `{not json`},
-		{name: "zero max_clos", topology: `{"max_clos": 0, "caches": [{"level": "L3", "id": "0", "ways": 8}]}`},
-		{name: "no L3 caches", topology: `{"max_clos": 4, "caches": [{"level": "L2", "id": "0", "ways": 8}]}`},
-		{name: "zero ways", topology: `{"max_clos": 4, "caches": [{"level": "L3", "id": "0", "ways": 0}]}`},
-		{name: "ways > 64", topology: `{"max_clos": 4, "caches": [{"level": "L3", "id": "0", "ways": 65}]}`},
+		{name: "missing topology file", missing: true, wantErr: "read topology"},
+		{name: "corrupt json", topology: `{not json`, wantErr: "parse topology"},
+		{name: "zero max_clos", topology: `{"max_clos": 0, "caches": [{"level": "L3", "id": "0", "ways": 8}]}`, wantErr: "max_clos must be > 0"},
+		{name: "no L3 caches", topology: `{"max_clos": 4, "caches": [{"level": "L2", "id": "0", "ways": 8}]}`, wantErr: "no L3 caches configured"},
+		{name: "zero ways", topology: `{"max_clos": 4, "caches": [{"level": "L3", "id": "0", "ways": 0}]}`, wantErr: "ways must be in [1,64]"},
+		{name: "ways > 64", topology: `{"max_clos": 4, "caches": [{"level": "L3", "id": "0", "ways": 65}]}`, wantErr: "ways must be in [1,64]"},
 	}
 
 	for _, tc := range cases {
@@ -453,15 +449,16 @@ func TestRunRejectsInvalidTopology(t *testing.T) {
 				topoPath = writeTestTopology(t, tc.topology)
 			}
 			statePath := filepath.Join(t.TempDir(), "state.json")
-			var stdout, stderr bytes.Buffer
 
 			err := Run(
 				[]string{"--iface=os", "--alloc-class=llc@0:1=0x3", "--alloc-assoc=core:1=2"},
 				Config{TopologyPath: topoPath, StatePath: statePath},
-				&stdout, &stderr,
 			)
 			if err == nil {
-				t.Fatalf("expected error for invalid topology %q, got nil", tc.name)
+				t.Fatalf("expected error containing %q for invalid topology %q, got nil", tc.wantErr, tc.name)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("invalid topology %q error = %q, want substring %q", tc.name, err.Error(), tc.wantErr)
 			}
 		})
 	}
@@ -472,8 +469,7 @@ func TestRunRejectedCommandPreservesExistingState(t *testing.T) {
 	statePath := filepath.Join(t.TempDir(), "state.json")
 	cfg := Config{TopologyPath: topoPath, StatePath: statePath}
 
-	var stdout, stderr bytes.Buffer
-	if err := Run([]string{"--iface=os", "--alloc-class=llc@0:1=0x3", "--alloc-assoc=core:1=2"}, cfg, &stdout, &stderr); err != nil {
+	if err := Run([]string{"--iface=os", "--alloc-class=llc@0:1=0x3", "--alloc-assoc=core:1=2"}, cfg); err != nil {
 		t.Fatalf("initial apply failed: %v", err)
 	}
 	before, err := os.ReadFile(statePath)
@@ -481,8 +477,12 @@ func TestRunRejectedCommandPreservesExistingState(t *testing.T) {
 		t.Fatalf("read initial state: %v", err)
 	}
 
-	if err := Run([]string{"--iface=os", "--alloc-class=llc@0:1=0x5", "--alloc-assoc=core:1=2"}, cfg, &stdout, &stderr); err == nil {
+	err = Run([]string{"--iface=os", "--alloc-class=llc@0:1=0x5", "--alloc-assoc=core:1=2"}, cfg)
+	if err == nil {
 		t.Fatal("expected error for non-contiguous mask 0x5, got nil")
+	}
+	if wantErr := "is not contiguous"; !strings.Contains(err.Error(), wantErr) {
+		t.Fatalf("error = %q, want substring %q", err.Error(), wantErr)
 	}
 
 	after, err := os.ReadFile(statePath)
@@ -520,8 +520,7 @@ func TestRunConcurrentFlockSerialization(t *testing.T) {
 				fmt.Sprintf("--alloc-class=llc@0:%d=%s", id, mask),
 				fmt.Sprintf("--alloc-assoc=core:%d=%d", id, id),
 			}
-			var stdout, stderr bytes.Buffer
-			if err := Run(args, cfg, &stdout, &stderr); err != nil {
+			if err := Run(args, cfg); err != nil {
 				errCh <- fmt.Errorf("worker %d failed: %w", id, err)
 			}
 		}(i)
@@ -563,12 +562,9 @@ func TestRunBlocksOnExternalFlock(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		var stdout, stderr bytes.Buffer
 		done <- Run(
 			[]string{"--iface=os", "--alloc-class=llc@0:1=0x3", "--alloc-assoc=core:1=2"},
 			Config{TopologyPath: topoPath, StatePath: statePath},
-			&stdout,
-			&stderr,
 		)
 	}()
 

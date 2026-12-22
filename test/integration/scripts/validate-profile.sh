@@ -38,19 +38,23 @@ yaml_to_json() {
 expand_cpuset() {
   local raw="${1:-}"
   raw="${raw//[[:space:]]/}"
-  if [[ -z "$raw" ]]; then
+  if [[ -z "$raw" || "$raw" == ,* || "$raw" == *, || "$raw" == *,,* ]]; then
     return 1
   fi
 
+  local -a tokens=()
   local -a cpus=()
-  local IFS=','
+  IFS=',' read -r -a tokens <<< "$raw"
+
   local token start end i
-  for token in $raw; do
-    if [[ "$token" =~ ^[0-9]+$ ]]; then
-      cpus+=("$token")
+  for token in "${tokens[@]}"; do
+    if [[ -z "$token" ]]; then
+      return 1
+    elif [[ "$token" =~ ^[0-9]+$ ]]; then
+      cpus+=("$(( 10#$token ))")
     elif [[ "$token" =~ ^([0-9]+)-([0-9]+)$ ]]; then
-      start="${BASH_REMATCH[1]}"
-      end="${BASH_REMATCH[2]}"
+      start="$(( 10#${BASH_REMATCH[1]} ))"
+      end="$(( 10#${BASH_REMATCH[2]} ))"
       if (( start > end )); then
         return 1
       fi
@@ -258,13 +262,13 @@ validate_cpus() {
 parse_size_to_kib() {
   local raw="${1:-}"
   if [[ "$raw" =~ ^([0-9]+)Ki$ ]]; then
-    printf '%s\n' "${BASH_REMATCH[1]}"
+    printf '%s\n' "$(( 10#${BASH_REMATCH[1]} ))"
   elif [[ "$raw" =~ ^([0-9]+)Mi$ ]]; then
-    printf '%s\n' "$(( BASH_REMATCH[1] * 1024 ))"
+    printf '%s\n' "$(( 10#${BASH_REMATCH[1]} * 1024 ))"
   elif [[ "$raw" =~ ^([0-9]+)Gi$ ]]; then
-    printf '%s\n' "$(( BASH_REMATCH[1] * 1024 * 1024 ))"
+    printf '%s\n' "$(( 10#${BASH_REMATCH[1]} * 1024 * 1024 ))"
   elif [[ "$raw" =~ ^([0-9]+)Ti$ ]]; then
-    printf '%s\n' "$(( BASH_REMATCH[1] * 1024 * 1024 * 1024 ))"
+    printf '%s\n' "$(( 10#${BASH_REMATCH[1]} * 1024 * 1024 * 1024 ))"
   else
     return 1
   fi

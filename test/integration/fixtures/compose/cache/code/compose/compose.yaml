@@ -1,6 +1,6 @@
 services:
   {{COMPONENT_NAME}}:
-    image: {{REGISTRY_ALIAS}}/library/busybox:1.36.1
+    image: {{REGISTRY_ALIAS}}/library/busybox:latest
     command: ["sh", "-c", "trap 'exit 0' TERM INT; sleep infinity & wait"]
     labels:
       margo.it/suite: "cache"

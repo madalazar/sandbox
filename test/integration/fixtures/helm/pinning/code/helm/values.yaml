@@ -1,7 +1,7 @@
 fullnameOverride: ""
 image:
   repository: "{{REGISTRY_ALIAS}}/library/busybox"
-  tag: "1.36.1"
+  tag: "latest"
   pullPolicy: IfNotPresent
 suite: "pinning"
 component: "{{COMPONENT_NAME}}"

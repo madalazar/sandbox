@@ -185,7 +185,7 @@ mint_one_svid() {
     cmd+=(--dns "$dns_san")
   fi
 
-  docker exec "${MIS_CONTAINER}" sh -c "rm -rf '${remote_dir}' && mkdir -p '${remote_dir}'"
+  docker exec "${MIS_CONTAINER}" sh -c 'rm -rf "$1" && mkdir -p "$1"' _ "${remote_dir}"
   docker exec "${MIS_CONTAINER}" "${cmd[@]}" >/dev/null
   docker cp "${MIS_CONTAINER}:${remote_dir}/payload-cert.pem" "${dest_dir}/payload-cert.pem"
   docker cp "${MIS_CONTAINER}:${remote_dir}/payload-key.pem" "${dest_dir}/payload-key.pem"

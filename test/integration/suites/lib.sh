@@ -9,7 +9,6 @@ SUITE_NAME="${SUITE_NAME:-suite}"
 
 log()  { printf '[%s] %s\n' "${SUITE_NAME}" "$*"; }
 pass() { printf '[%s] PASS: %s\n' "${SUITE_NAME}" "$*"; }
-fail() { printf '[%s] FAIL: %s\n' "${SUITE_NAME}" "$*" >&2; return 1; }
 die()  { printf '[%s] ERROR: %s\n' "${SUITE_NAME}" "$*" >&2; exit 1; }
 
 load_env_descriptor() {
@@ -50,7 +49,9 @@ has_device() {
 device_field() {
   local dev_type="$1"
   local field="$2"
-  jq -er --arg t "${dev_type}" --arg f "${field}" '.devices[$t][$f]' "${ENV_FILE}"
+  jq -r --arg t "${dev_type}" --arg f "${field}" \
+    'if (.devices[$t] | type == "object") and (.devices[$t] | has($f)) and (.devices[$t][$f] != null) then (.devices[$t][$f] | tostring) else (null | halt_error(1)) end' \
+    "${ENV_FILE}"
 }
 
 nbi_request() {
@@ -387,4 +388,147 @@ verify_device_onboarded_capabilities() {
     || die "Device '${dev_id}' L3 cache missing 'exclusive' allocation type"
 
   pass "Device '${dev_id}' (${dev_type}) is ONBOARDED with ${PROFILE_NAME} capabilities (isolated=${isolated_cores}, shared=${shared_cores}, L3=${l3_size_ki})"
+}
+
+assert_single_isolated_cpu() {
+  local value="$1"
+  local label="$2"
+
+  value="$(tr -d '[:space:]' <<<"${value}")"
+  if [[ ! "${value}" =~ ^[0-9]+$ ]]; then
+    die "${label}: expected a single integer CPU ID, got '${value}'"
+  fi
+
+  if ! jq -en --argjson iso "${PROFILE_ISOLATED_CPUS_JSON}" --argjson cpu "${value}" \
+    '($iso | index($cpu)) != null' >/dev/null; then
+    die "${label}: CPU '${value}' is not in profile.isolatedCpus (${PROFILE_ISOLATED_CPUS_JSON})"
+  fi
+}
+
+wait_compose_component_container_id() {
+  local docker_host="$1"
+  local run_id="$2"
+  local component="$3"
+  local timeout_s="${4:-45}"
+
+  local i cid
+  for i in $(seq 1 "${timeout_s}"); do
+    cid="$(DOCKER_HOST="${docker_host}" docker ps \
+      --filter "label=margo.it/run=${run_id}" \
+      --filter "label=margo.it/component=${component}" \
+      --filter "status=running" \
+      --format '{{.ID}}' 2>/dev/null | head -n 1 || true)"
+    if [[ -n "${cid}" ]]; then
+      printf '%s\n' "${cid}"
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+wait_compose_containers_removed() {
+  local docker_host="$1"
+  local label_filter="$2"
+  local timeout_s="${3:-45}"
+
+  local i out
+  for i in $(seq 1 "${timeout_s}"); do
+    out="$(DOCKER_HOST="${docker_host}" docker ps -a \
+      --filter "label=${label_filter}" \
+      --format '{{.ID}}' 2>/dev/null || true)"
+    if [[ -z "${out}" ]]; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+wait_helm_component_pod() {
+  local kubeconfig="$1"
+  local run_id="$2"
+  local component="$3"
+  local timeout_s="${4:-60}"
+
+  local i out
+  for i in $(seq 1 "${timeout_s}"); do
+    out="$(kubectl_run "${kubeconfig}" get pods -A \
+      -l "margo.it/run=${run_id},margo.it/component=${component}" \
+      -o json 2>/dev/null \
+      | jq -r '.items[]? | select(.status.phase == "Running" and ([.status.containerStatuses[]? | select(.ready == true)] | length > 0)) | "\(.metadata.namespace) \(.metadata.name)"' \
+      | head -n 1 || true)"
+    if [[ -n "${out}" ]]; then
+      printf '%s\n' "${out}"
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+wait_helm_pods_removed() {
+  local kubeconfig="$1"
+  local label_selector="$2"
+  local timeout_s="${3:-60}"
+
+  local i count
+  for i in $(seq 1 "${timeout_s}"); do
+    count="$(kubectl_run "${kubeconfig}" get pods -A -l "${label_selector}" \
+      -o json 2>/dev/null \
+      | jq -r '.items | length' 2>/dev/null || echo "1")"
+    if [[ "${count}" == "0" ]]; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+assert_overcap_deployment_rejected_or_failed() {
+  local label="$1"
+  local dep_name="$2"
+  local payload="$3"
+
+  nbi_request POST "/app-deployments" "${payload}"
+  if [[ ! "${NBI_HTTP_CODE}" =~ ^2 ]]; then
+    if ! grep -Eqi 'resource|capacity|insufficient|isolated|cache|match|exceed|way|clos' <<<"${NBI_RESPONSE}"; then
+      die "${label}: over-capacity deployment '${dep_name}' rejected with unexpected non-capacity error (HTTP ${NBI_HTTP_CODE}): ${NBI_RESPONSE}"
+    fi
+    pass "${label}: over-capacity deployment '${dep_name}' rejected synchronously at NBI (HTTP ${NBI_HTTP_CODE})"
+    nbi_request GET "/app-deployments"
+    nbi_expect_status "^200$" "GET /app-deployments after NBI rejection"
+    local stray_id
+    stray_id="$(jq -r --arg name "${dep_name}" '.items[]? | select(.metadata.name == $name) | .id // ""' <<<"${NBI_RESPONSE}" | head -n 1)"
+    if [[ -n "${stray_id}" ]]; then
+      log "Cleaning up stray rejected deployment '${dep_name}' (${stray_id})..."
+      nbi_delete_deployment "${stray_id}"
+      nbi_wait_deployment_deleted "${stray_id}" 90
+    fi
+    return 0
+  fi
+
+  local dep_id
+  dep_id="$(jq -er '.id' <<<"${NBI_RESPONSE}")" \
+    || die "${label}: POST /app-deployments returned HTTP ${NBI_HTTP_CODE} without deployment id: ${NBI_RESPONSE}"
+
+  log "${label}: over-capacity deployment '${dep_name}' (${dep_id}) accepted by NBI (HTTP ${NBI_HTTP_CODE}); waiting for FAILED state..."
+  local i state=""
+  for i in $(seq 1 90); do
+    nbi_request GET "/app-deployments"
+    nbi_expect_status "^200$" "GET /app-deployments (waiting for FAILED)"
+    state="$(jq -r --arg id "${dep_id}" '.items[]? | select(.id == $id) | .status.state // ""' <<<"${NBI_RESPONSE}")"
+    if [[ "${state}" == "FAILED" ]]; then
+      pass "${label}: over-capacity deployment '${dep_name}' (${dep_id}) transitioned to FAILED"
+      nbi_delete_deployment "${dep_id}"
+      nbi_wait_deployment_deleted "${dep_id}" 90
+      pass "${label}: cleaned up FAILED over-capacity deployment '${dep_name}' (${dep_id})"
+      return 0
+    fi
+    if [[ "${state}" == "INSTALLED" ]]; then
+      die "${label}: over-capacity deployment '${dep_name}' (${dep_id}) unexpectedly reached INSTALLED"
+    fi
+    sleep 1
+  done
+  die "${label}: timed out waiting for over-capacity deployment '${dep_name}' (${dep_id}) to reach FAILED (last state: '${state}')"
 }

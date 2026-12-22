@@ -21,61 +21,6 @@ verify_pinning_profile_requirements() {
   pass "Profile '${PROFILE_NAME}' provides ${PROFILE_ISOLATED_COUNT} isolated CPUs: ${PROFILE_ISOLATED_CPUS_JSON}"
 }
 
-assert_single_isolated_cpu() {
-  local value="$1"
-  local label="$2"
-
-  value="$(tr -d '[:space:]' <<<"${value}")"
-  if [[ ! "${value}" =~ ^[0-9]+$ ]]; then
-    die "${label}: expected a single integer CPU ID, got '${value}'"
-  fi
-
-  if ! jq -en --argjson iso "${PROFILE_ISOLATED_CPUS_JSON}" --argjson cpu "${value}" \
-    '($iso | index($cpu)) != null' >/dev/null; then
-    die "${label}: CPU '${value}' is not in profile.isolatedCpus (${PROFILE_ISOLATED_CPUS_JSON})"
-  fi
-}
-
-wait_compose_component_container_id() {
-  local docker_host="$1"
-  local run_id="$2"
-  local component="$3"
-  local timeout_s="${4:-45}"
-
-  local i cid
-  for i in $(seq 1 "${timeout_s}"); do
-    cid="$(DOCKER_HOST="${docker_host}" docker ps \
-      --filter "label=margo.it/run=${run_id}" \
-      --filter "label=margo.it/component=${component}" \
-      --filter "status=running" \
-      --format '{{.ID}}' 2>/dev/null | head -n 1 || true)"
-    if [[ -n "${cid}" ]]; then
-      printf '%s\n' "${cid}"
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
-}
-
-wait_compose_containers_removed() {
-  local docker_host="$1"
-  local label_filter="$2"
-  local timeout_s="${3:-45}"
-
-  local i out
-  for i in $(seq 1 "${timeout_s}"); do
-    out="$(DOCKER_HOST="${docker_host}" docker ps -a \
-      --filter "label=${label_filter}" \
-      --format '{{.ID}}' 2>/dev/null || true)"
-    if [[ -z "${out}" ]]; then
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
-}
-
 verify_compose_component_pinned() {
   local docker_host="$1"
   local run_id="$2"
@@ -254,60 +199,13 @@ build_three_component_overcap_dep_payload() {
     }'
 }
 
-assert_overcap_deployment_rejected_or_failed() {
-  local label="$1"
-  local dep_name="$2"
-  local payload="$3"
-
-  nbi_request POST "/app-deployments" "${payload}"
-  if [[ ! "${NBI_HTTP_CODE}" =~ ^2 ]]; then
-    pass "${label}: over-capacity deployment '${dep_name}' rejected synchronously at NBI (HTTP ${NBI_HTTP_CODE})"
-    # Verify no stray deployment record was created despite rejection.
-    nbi_request GET "/app-deployments"
-    nbi_expect_status "^200$" "GET /app-deployments after NBI rejection"
-    local stray_id
-    stray_id="$(jq -r --arg name "${dep_name}" '.items[]? | select(.metadata.name == $name) | .id // ""' <<<"${NBI_RESPONSE}" | head -n 1)"
-    if [[ -n "${stray_id}" ]]; then
-      log "Cleaning up stray rejected deployment '${dep_name}' (${stray_id})..."
-      nbi_delete_deployment "${stray_id}"
-      nbi_wait_deployment_deleted "${stray_id}" 90
-    fi
-    return 0
-  fi
-
-  local dep_id
-  dep_id="$(jq -er '.id' <<<"${NBI_RESPONSE}")" \
-    || die "${label}: POST /app-deployments returned HTTP ${NBI_HTTP_CODE} without deployment id: ${NBI_RESPONSE}"
-
-  log "${label}: over-capacity deployment '${dep_name}' (${dep_id}) accepted by NBI (HTTP ${NBI_HTTP_CODE}); waiting for FAILED state..."
-  local i state=""
-  for i in $(seq 1 90); do
-    nbi_request GET "/app-deployments"
-    nbi_expect_status "^200$" "GET /app-deployments (waiting for FAILED)"
-    state="$(jq -r --arg id "${dep_id}" '.items[]? | select(.id == $id) | .status.state // ""' <<<"${NBI_RESPONSE}")"
-    if [[ "${state}" == "FAILED" ]]; then
-      pass "${label}: over-capacity deployment '${dep_name}' (${dep_id}) transitioned to FAILED"
-      nbi_delete_deployment "${dep_id}"
-      nbi_wait_deployment_deleted "${dep_id}" 90
-      pass "${label}: cleaned up FAILED over-capacity deployment '${dep_name}' (${dep_id})"
-      return 0
-    fi
-    if [[ "${state}" == "INSTALLED" ]]; then
-      # Clean up before failing so we don't leave junk behind? Keep diagnostics for logs.sh!
-      die "${label}: over-capacity deployment '${dep_name}' (${dep_id}) unexpectedly reached INSTALLED"
-    fi
-    sleep 1
-  done
-  die "${label}: timed out waiting for over-capacity deployment '${dep_name}' (${dep_id}) to reach FAILED (last state: '${state}')"
-}
-
 run_pinning_for_compose() {
   local dev_id docker_host
   dev_id="$(device_field compose id)"
   docker_host="$(device_field compose dockerHost)"
 
-  [[ "${docker_host}" == tcp://127.0.0.1:* ]] \
-    || die "compose.dockerHost must be tcp://127.0.0.1:<port> (got: ${docker_host})"
+  [[ "${docker_host}" == tcp://* || "${docker_host}" == unix://* ]] \
+    || die "compose.dockerHost must be tcp://... or unix://... (got: ${docker_host})"
 
   verify_device_onboarded_capabilities "compose" "${dev_id}"
 
@@ -430,46 +328,6 @@ run_pinning_for_compose() {
   pass "Compose pinning cleanup complete (deployment, containers, and packages removed)"
 }
 
-wait_helm_component_pod() {
-  local kubeconfig="$1"
-  local run_id="$2"
-  local component="$3"
-  local timeout_s="${4:-60}"
-
-  local i out
-  for i in $(seq 1 "${timeout_s}"); do
-    out="$(kubectl_run "${kubeconfig}" get pods -A \
-      -l "margo.it/run=${run_id},margo.it/component=${component}" \
-      -o json 2>/dev/null \
-      | jq -r '.items[]? | select(.status.phase == "Running" and ([.status.containerStatuses[]? | select(.ready == true)] | length > 0)) | "\(.metadata.namespace) \(.metadata.name)"' \
-      | head -n 1 || true)"
-    if [[ -n "${out}" ]]; then
-      printf '%s\n' "${out}"
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
-}
-
-wait_helm_pods_removed() {
-  local kubeconfig="$1"
-  local label_selector="$2"
-  local timeout_s="${3:-60}"
-
-  local i count
-  for i in $(seq 1 "${timeout_s}"); do
-    count="$(kubectl_run "${kubeconfig}" get pods -A -l "${label_selector}" \
-      -o json 2>/dev/null \
-      | jq -r '.items | length' 2>/dev/null || echo "1")"
-    if [[ "${count}" == "0" ]]; then
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
-}
-
 verify_helm_component_pinned() {
   local kubeconfig="$1"
   local run_id="$2"
@@ -545,8 +403,7 @@ run_pinning_for_helm() {
   kubeconfig="$(device_field helm kubeconfig)"
   policy_ns="$(device_field helm policyNamespace)"
   policy_name="$(device_field helm policyName)"
-  # Read boolean directly via jq -r (device_field uses jq -e, which exits 1 for boolean false).
-  enforce_cpuset="$(jq -r '.devices.helm.enforceCpuset | if type == "boolean" then tostring else "" end' "${ENV_FILE}")"
+  enforce_cpuset="$(device_field helm enforceCpuset)"
 
   [[ -s "${kubeconfig}" ]] \
     || die "helm.kubeconfig missing or empty: ${kubeconfig}"
@@ -688,12 +545,8 @@ main() {
     ran_any=1
   fi
   if has_device helm; then
-    if declare -F run_pinning_for_helm >/dev/null 2>&1; then
-      run_pinning_for_helm
-      ran_any=1
-    else
-      die "Helm device present in env.json but run_pinning_for_helm is not implemented yet"
-    fi
+    run_pinning_for_helm
+    ran_any=1
   fi
 
   if (( ran_any == 0 )); then

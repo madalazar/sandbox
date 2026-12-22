@@ -38,13 +38,21 @@ else
 fi
 
 # Required diagnostics
+check_nonempty "Outer Docker container status collected" "${ARTIFACTS_DIR}/outer-ps.txt"
+if grep -q 'k3d-' "${ARTIFACTS_DIR}/outer-ps.txt" 2>/dev/null; then
+  pass "Outer Docker status includes k3d cluster containers"
+else
+  fail "Outer Docker status missing k3d-* containers (${ARTIFACTS_DIR}/outer-ps.txt)"
+fi
 check_nonempty "MIS logs collected" "${ARTIFACTS_DIR}/mis.log"
 check_nonempty "Symphony WFM logs collected" "${ARTIFACTS_DIR}/symphony-api.log"
 check_nonempty "Compose agent logs collected" "${ARTIFACTS_DIR}/compose-agent.log"
 check_nonempty "Inner container status collected" "${ARTIFACTS_DIR}/compose-inner-ps.txt"
 check_nonempty "Fake pqos state collected" "${ARTIFACTS_DIR}/fake-pqos-state.json"
-check_exists "Agent DB diagnostics directory collected" "${ARTIFACTS_DIR}/compose-agent-db"
-check_nonempty "Agent DB file listing collected" "${ARTIFACTS_DIR}/compose-agent-db-files.txt"
+check_exists "Compose agent DB diagnostics directory collected" "${ARTIFACTS_DIR}/compose-agent-db"
+check_nonempty "Compose agent DB file listing collected" "${ARTIFACTS_DIR}/compose-agent-db-files.txt"
+check_exists "Helm agent DB diagnostics directory collected" "${ARTIFACTS_DIR}/helm-agent-db"
+check_nonempty "Helm agent DB file listing collected" "${ARTIFACTS_DIR}/helm-agent-db-files.txt"
 check_nonempty "Environment Descriptor collected" "${ARTIFACTS_DIR}/env.json"
 check_nonempty "Kubernetes pods status collected" "${ARTIFACTS_DIR}/helm-pods.txt"
 check_nonempty "Helm agent logs collected" "${ARTIFACTS_DIR}/helm-agent.log"

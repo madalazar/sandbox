@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -53,11 +54,17 @@ func updateState(statePath string, topo *topology, mutate func(*State) error) er
 	}
 	defer lockFile.Close()
 
-	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX); err != nil {
+	fd := lockFile.Fd()
+	if fd > math.MaxInt {
+		return fmt.Errorf("lock file descriptor %d exceeds int range", fd)
+	}
+	lockFD := int(fd)
+
+	if err := syscall.Flock(lockFD, syscall.LOCK_EX); err != nil {
 		return fmt.Errorf("acquire flock on %q: %w", lockPath, err)
 	}
 	defer func() {
-		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+		_ = syscall.Flock(lockFD, syscall.LOCK_UN)
 	}()
 
 	st, err := loadStateLocked(statePath, topo)

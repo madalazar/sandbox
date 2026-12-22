@@ -190,6 +190,24 @@ assert_fail "fails fast when host online CPUs have gap at CPU 2" "online|missing
 assert_fail "fails fast on malformed HOST_ONLINE_CPUS" "online|invalid" \
   env HOST_ONLINE_CPUS="3-1" "$VALIDATOR" "$PROFILE_DIR"
 
+assert_fail "fails fast on trailing comma in HOST_ONLINE_CPUS" "online|invalid" \
+  env HOST_ONLINE_CPUS="0-3," "$VALIDATOR" "$PROFILE_DIR"
+
+assert_fail "fails fast on leading comma in HOST_ONLINE_CPUS" "online|invalid" \
+  env HOST_ONLINE_CPUS=",0-3" "$VALIDATOR" "$PROFILE_DIR"
+
+assert_fail "fails fast on empty token in HOST_ONLINE_CPUS" "online|invalid" \
+  env HOST_ONLINE_CPUS="0,,1-3" "$VALIDATOR" "$PROFILE_DIR"
+
+assert_pass "parses leading-zero CPU IDs in base 10 without octal error" \
+  env HOST_ONLINE_CPUS="00-09" "$VALIDATOR" "$PROFILE_DIR"
+
+d="$(make_profile_copy "valid-leading-zero-cache-size")"
+jq '.properties.cache[0].size = "08Mi"' "$d/capabilities.json" > "$d/capabilities.json.tmp"
+mv "$d/capabilities.json.tmp" "$d/capabilities.json"
+assert_pass "parses leading-zero binary size (08Mi == 8192Ki) in base 10" \
+  env HOST_ONLINE_CPUS="0-3" "$VALIDATOR" "$d"
+
 assert_fail "fails fast when HOST_ONLINE_CPUS_FILE does not exist" "online|read" \
   env -u HOST_ONLINE_CPUS HOST_ONLINE_CPUS_FILE="${TMP_ROOT}/does-not-exist" "$VALIDATOR" "$PROFILE_DIR"
 

@@ -16,9 +16,9 @@ load_env_descriptor "${ENV_FILE}"
 
 verify_env_descriptor_schema() {
   jq -e '
-    (.nbiUrl | type == "string" and startswith("https://127.0.0.1:")) and
+    (.nbiUrl | type == "string" and startswith("https://")) and
     (.caCert | type == "string" and length > 0) and
-    (.registry.url | type == "string" and startswith("127.0.0.1:")) and
+    (.registry.url | type == "string" and length > 0) and
     (.registry.alias | type == "string" and length > 0) and
     (.registry.caCert | type == "string" and length > 0) and
     (.profile.name | type == "string" and length > 0) and
@@ -32,52 +32,14 @@ verify_env_descriptor_schema() {
   pass "Environment Descriptor schema valid (profile=${PROFILE_NAME})"
 }
 
-wait_compose_container_running() {
-  local docker_host="$1"
-  local label_filter="$2"
-  local timeout_s="${3:-30}"
-
-  local i out
-  for i in $(seq 1 "${timeout_s}"); do
-    out="$(DOCKER_HOST="${docker_host}" docker ps \
-      --filter "label=${label_filter}" \
-      --filter "status=running" \
-      --format '{{.ID}} {{.Names}} {{.Status}}' 2>/dev/null || true)"
-    if [[ -n "${out}" ]]; then
-      printf '%s\n' "${out}"
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
-}
-
-wait_compose_container_removed() {
-  local docker_host="$1"
-  local label_filter="$2"
-  local timeout_s="${3:-30}"
-
-  local i out
-  for i in $(seq 1 "${timeout_s}"); do
-    out="$(DOCKER_HOST="${docker_host}" docker ps -a \
-      --filter "label=${label_filter}" \
-      --format '{{.ID}}' 2>/dev/null || true)"
-    if [[ -z "${out}" ]]; then
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
-}
-
 run_basic_for_compose() {
   local dev_id docker_host fake_pqos_state
   dev_id="$(device_field compose id)"
   docker_host="$(device_field compose dockerHost)"
   fake_pqos_state="$(device_field compose fakePqosState)"
 
-  [[ "${docker_host}" == tcp://127.0.0.1:* ]] \
-    || die "compose.dockerHost must be tcp://127.0.0.1:<port> (got: ${docker_host})"
+  [[ "${docker_host}" == tcp://* || "${docker_host}" == unix://* ]] \
+    || die "compose.dockerHost must be tcp://... or unix://... (got: ${docker_host})"
   [[ -n "${fake_pqos_state}" ]] \
     || die "compose.fakePqosState must be non-empty"
 
@@ -173,19 +135,19 @@ run_basic_for_compose() {
   nbi_wait_deployment_state "${dep_id}" "INSTALLED" 90
   pass "Deployment '${dep_name}' (${dep_id}) reached INSTALLED"
 
-  local running_info
-  running_info="$(wait_compose_container_running "${docker_host}" "margo.it/run=${run_id}" 30)" \
+  local running_cid
+  running_cid="$(wait_compose_component_container_id "${docker_host}" "${run_id}" "${component_name}" 30)" \
     || die "Workload container for run '${run_id}' is not running on ${docker_host}"
-  pass "Workload container running on Compose inner daemon: ${running_info}"
+  pass "Workload container running on Compose inner daemon: ${running_cid}"
 
   log "Deleting deployment '${dep_name}' (${dep_id})..."
   nbi_delete_deployment "${dep_id}"
   nbi_wait_deployment_deleted "${dep_id}" 90
   pass "Deployment '${dep_name}' (${dep_id}) deleted via NBI"
 
-  wait_compose_container_removed "${docker_host}" "margo.it/run=${run_id}" 30 \
+  wait_compose_containers_removed "${docker_host}" "margo.it/run=${run_id}" 30 \
     || die "Workload container for run '${run_id}' still present on ${docker_host} after deletion"
-  wait_compose_container_removed "${docker_host}" "margo.it/suite=basic" 10 \
+  wait_compose_containers_removed "${docker_host}" "margo.it/suite=basic" 10 \
     || die "Leftover basic-suite containers remain on ${docker_host} after deletion"
   pass "Workload container removed from Compose inner daemon"
 
@@ -193,44 +155,6 @@ run_basic_for_compose() {
   nbi_delete_package "${pkg_id}"
   nbi_wait_package_deleted "${pkg_id}" 30
   pass "Package '${pkg_name}' (${pkg_id}) deleted via NBI"
-}
-
-wait_helm_pod_running() {
-  local kubeconfig="$1"
-  local label_selector="$2"
-  local timeout_s="${3:-60}"
-
-  local i out
-  for i in $(seq 1 "${timeout_s}"); do
-    out="$(kubectl_run "${kubeconfig}" get pods -A -l "${label_selector}" \
-      -o json 2>/dev/null \
-      | jq -r '.items[]? | select(.status.phase == "Running" and ([.status.containerStatuses[]? | select(.ready == true)] | length > 0)) | "\(.metadata.namespace)/\(.metadata.name) \(.status.phase)"' \
-      || true)"
-    if [[ -n "${out}" ]]; then
-      printf '%s\n' "${out}"
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
-}
-
-wait_helm_pod_removed() {
-  local kubeconfig="$1"
-  local label_selector="$2"
-  local timeout_s="${3:-60}"
-
-  local i count
-  for i in $(seq 1 "${timeout_s}"); do
-    count="$(kubectl_run "${kubeconfig}" get pods -A -l "${label_selector}" \
-      -o json 2>/dev/null \
-      | jq -r '.items | length' 2>/dev/null || echo "1")"
-    if [[ "${count}" == "0" ]]; then
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
 }
 
 run_basic_for_helm() {
@@ -345,19 +269,19 @@ run_basic_for_helm() {
   nbi_wait_deployment_state "${dep_id}" "INSTALLED" 90
   pass "Deployment '${dep_name}' (${dep_id}) reached INSTALLED"
 
-  local running_info
-  running_info="$(wait_helm_pod_running "${kubeconfig}" "margo.it/run=${run_id}" 60)" \
+  local running_pod
+  running_pod="$(wait_helm_component_pod "${kubeconfig}" "${run_id}" "${component_name}" 60)" \
     || die "Workload pod for run '${run_id}' is not Running/Ready in Kubernetes cluster"
-  pass "Workload pod Running in Helm Kubernetes cluster: ${running_info}"
+  pass "Workload pod Running in Helm Kubernetes cluster: ${running_pod}"
 
   log "Deleting deployment '${dep_name}' (${dep_id})..."
   nbi_delete_deployment "${dep_id}"
   nbi_wait_deployment_deleted "${dep_id}" 90
   pass "Deployment '${dep_name}' (${dep_id}) deleted via NBI"
 
-  wait_helm_pod_removed "${kubeconfig}" "margo.it/run=${run_id}" 60 \
+  wait_helm_pods_removed "${kubeconfig}" "margo.it/run=${run_id}" 60 \
     || die "Workload pod for run '${run_id}' still present in Kubernetes cluster after deletion"
-  wait_helm_pod_removed "${kubeconfig}" "margo.it/suite=basic" 15 \
+  wait_helm_pods_removed "${kubeconfig}" "margo.it/suite=basic" 15 \
     || die "Leftover basic-suite pods remain in Kubernetes cluster after deletion"
   pass "Workload pod removed from Helm Kubernetes cluster"
 
@@ -376,12 +300,8 @@ main() {
     ran_any=1
   fi
   if has_device helm; then
-    if declare -F run_basic_for_helm >/dev/null 2>&1; then
-      run_basic_for_helm
-      ran_any=1
-    else
-      die "Helm device present in env.json but run_basic_for_helm is not implemented yet"
-    fi
+    run_basic_for_helm
+    ran_any=1
   fi
 
   if (( ran_any == 0 )); then

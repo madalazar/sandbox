@@ -39,25 +39,13 @@ verify_cache_profile_requirements() {
   if (( OVERCAP_CACHE_KI <= PROFILE_L3_SIZE_KI )); then
     die "Over-capacity fixture (${OVERCAP_CACHE_KI}Ki) does not exceed profile total L3 size (${PROFILE_L3_SIZE_KI}Ki)"
   fi
+  if (( PROFILE_L3_WAYS > 62 )); then
+    die "Profile '${PROFILE_NAME}' l3Ways (${PROFILE_L3_WAYS}) exceeds maximum supported 62-bit bash shift width"
+  fi
   FULL_WAY_MASK="$(( (1 << PROFILE_L3_WAYS) - 1 ))"
   FULL_WAY_MASK_HEX="$(printf '0x%X' "${FULL_WAY_MASK}")"
 
   pass "Profile '${PROFILE_NAME}' validated (L3=${PROFILE_L3_WAYS}x${PROFILE_WAY_SIZE_KI}Ki=${PROFILE_L3_SIZE_KI}Ki, maxClos=${PROFILE_MAX_CLOS}, expectedWays=${EXPECTED_WAYS}, fullMask=${FULL_WAY_MASK_HEX})"
-}
-
-assert_single_isolated_cpu() {
-  local value="$1"
-  local label="$2"
-
-  value="$(tr -d '[:space:]' <<<"${value}")"
-  if [[ ! "${value}" =~ ^[0-9]+$ ]]; then
-    die "${label}: expected a single integer CPU ID, got '${value}'"
-  fi
-
-  if ! jq -en --argjson iso "${PROFILE_ISOLATED_CPUS_JSON}" --argjson cpu "${value}" \
-    '($iso | index($cpu)) != null' >/dev/null; then
-    die "${label}: CPU '${value}' is not in profile.isolatedCpus (${PROFILE_ISOLATED_CPUS_JSON})"
-  fi
 }
 
 assert_contiguous_way_mask() {
@@ -214,91 +202,6 @@ build_cache_overcap_dep_payload() {
     }'
 }
 
-assert_overcap_deployment_rejected_or_failed() {
-  local label="$1"
-  local dep_name="$2"
-  local payload="$3"
-
-  nbi_request POST "/app-deployments" "${payload}"
-  if [[ ! "${NBI_HTTP_CODE}" =~ ^2 ]]; then
-    pass "${label}: over-capacity cache deployment '${dep_name}' (${OVERCAP_CACHE_KI}Ki) rejected synchronously at NBI (HTTP ${NBI_HTTP_CODE})"
-    nbi_request GET "/app-deployments"
-    nbi_expect_status "^200$" "GET /app-deployments after NBI rejection"
-    local stray_id
-    stray_id="$(jq -r --arg name "${dep_name}" '.items[]? | select(.metadata.name == $name) | .id // ""' <<<"${NBI_RESPONSE}" | head -n 1)"
-    if [[ -n "${stray_id}" ]]; then
-      log "Cleaning up stray rejected deployment '${dep_name}' (${stray_id})..."
-      nbi_delete_deployment "${stray_id}"
-      nbi_wait_deployment_deleted "${stray_id}" 90
-    fi
-    return 0
-  fi
-
-  local dep_id
-  dep_id="$(jq -er '.id' <<<"${NBI_RESPONSE}")" \
-    || die "${label}: POST /app-deployments returned HTTP ${NBI_HTTP_CODE} without deployment id: ${NBI_RESPONSE}"
-
-  log "${label}: over-capacity cache deployment '${dep_name}' (${dep_id}) accepted by NBI (HTTP ${NBI_HTTP_CODE}); waiting for FAILED state..."
-  local i state=""
-  for i in $(seq 1 90); do
-    nbi_request GET "/app-deployments"
-    nbi_expect_status "^200$" "GET /app-deployments (waiting for FAILED)"
-    state="$(jq -r --arg id "${dep_id}" '.items[]? | select(.id == $id) | .status.state // ""' <<<"${NBI_RESPONSE}")"
-    if [[ "${state}" == "FAILED" ]]; then
-      pass "${label}: over-capacity cache deployment '${dep_name}' (${dep_id}) transitioned to FAILED"
-      nbi_delete_deployment "${dep_id}"
-      nbi_wait_deployment_deleted "${dep_id}" 90
-      pass "${label}: cleaned up FAILED over-capacity deployment '${dep_name}' (${dep_id})"
-      return 0
-    fi
-    if [[ "${state}" == "INSTALLED" ]]; then
-      die "${label}: over-capacity cache deployment '${dep_name}' (${dep_id}) unexpectedly reached INSTALLED"
-    fi
-    sleep 1
-  done
-  die "${label}: timed out waiting for over-capacity cache deployment '${dep_name}' (${dep_id}) to reach FAILED (last state: '${state}')"
-}
-
-wait_compose_component_container_id() {
-  local docker_host="$1"
-  local run_id="$2"
-  local component="$3"
-  local timeout_s="${4:-45}"
-
-  local i cid
-  for i in $(seq 1 "${timeout_s}"); do
-    cid="$(DOCKER_HOST="${docker_host}" docker ps \
-      --filter "label=margo.it/run=${run_id}" \
-      --filter "label=margo.it/component=${component}" \
-      --filter "status=running" \
-      --format '{{.ID}}' 2>/dev/null | head -n 1 || true)"
-    if [[ -n "${cid}" ]]; then
-      printf '%s\n' "${cid}"
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
-}
-
-wait_compose_containers_removed() {
-  local docker_host="$1"
-  local label_filter="$2"
-  local timeout_s="${3:-45}"
-
-  local i out
-  for i in $(seq 1 "${timeout_s}"); do
-    out="$(DOCKER_HOST="${docker_host}" docker ps -a \
-      --filter "label=${label_filter}" \
-      --format '{{.ID}}' 2>/dev/null || true)"
-    if [[ -z "${out}" ]]; then
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
-}
-
 verify_compose_pqos_default_state() {
   local fake_pqos_state="$1"
   local phase="$2"
@@ -396,8 +299,8 @@ run_cache_for_compose() {
   docker_host="$(device_field compose dockerHost)"
   fake_pqos_state="$(device_field compose fakePqosState)"
 
-  [[ "${docker_host}" == tcp://127.0.0.1:* ]] \
-    || die "compose.dockerHost must be tcp://127.0.0.1:<port> (got: ${docker_host})"
+  [[ "${docker_host}" == tcp://* || "${docker_host}" == unix://* ]] \
+    || die "compose.dockerHost must be tcp://... or unix://... (got: ${docker_host})"
   [[ -n "${fake_pqos_state}" ]] \
     || die "compose.fakePqosState must be non-empty"
 
@@ -520,46 +423,6 @@ run_cache_for_compose() {
   nbi_wait_package_deleted "${pkg_id}" 30
   nbi_wait_package_deleted "${pkg_overcap_id}" 30
   pass "Compose cache cleanup complete (deployment, containers, pqos state, and packages clean)"
-}
-
-wait_helm_component_pod() {
-  local kubeconfig="$1"
-  local run_id="$2"
-  local component="$3"
-  local timeout_s="${4:-60}"
-
-  local i out
-  for i in $(seq 1 "${timeout_s}"); do
-    out="$(kubectl_run "${kubeconfig}" get pods -A \
-      -l "margo.it/run=${run_id},margo.it/component=${component}" \
-      -o json 2>/dev/null \
-      | jq -r '.items[]? | select(.status.phase == "Running" and ([.status.containerStatuses[]? | select(.ready == true)] | length > 0)) | "\(.metadata.namespace) \(.metadata.name)"' \
-      | head -n 1 || true)"
-    if [[ -n "${out}" ]]; then
-      printf '%s\n' "${out}"
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
-}
-
-wait_helm_pods_removed() {
-  local kubeconfig="$1"
-  local label_selector="$2"
-  local timeout_s="${3:-60}"
-
-  local i count
-  for i in $(seq 1 "${timeout_s}"); do
-    count="$(kubectl_run "${kubeconfig}" get pods -A -l "${label_selector}" \
-      -o json 2>/dev/null \
-      | jq -r '.items | length' 2>/dev/null || echo "1")"
-    if [[ "${count}" == "0" ]]; then
-      return 0
-    fi
-    sleep 1
-  done
-  return 1
 }
 
 verify_helm_balloons_policy_rdt_clean() {

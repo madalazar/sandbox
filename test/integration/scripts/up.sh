@@ -582,15 +582,22 @@ configure_coredns_aliases() {
 
   k3d_kubectl -n kube-system rollout status deploy/coredns --timeout=120s
 
-  local node_hosts
+  local node_hosts cleaned_hosts updated_hosts
   node_hosts="$(k3d_kubectl -n kube-system get cm coredns -o jsonpath='{.data.NodeHosts}' 2>/dev/null || true)"
-  if ! grep -q "mis.margo.org" <<<"${node_hosts}" \
-    || ! grep -q "symphony.machine" <<<"${node_hosts}" \
-    || ! grep -q "harbor.machine" <<<"${node_hosts}"; then
-    log "Patching CoreDNS NodeHosts with Margo host aliases (mis.margo.org=${mis_ip}, symphony.machine=${symphony_ip}, harbor.machine=${zot_ip})..."
-    local updated_hosts
+  cleaned_hosts="$(printf '%s\n' "${node_hosts}" \
+    | grep -Ev '(^|[[:space:]])(mis\.margo\.org|symphony\.machine|harbor\.machine)([[:space:]]|$)' \
+    | sed '/^[[:space:]]*$/d' || true)"
+
+  if [[ -n "${cleaned_hosts}" ]]; then
     updated_hosts="$(printf '%s\n%s mis.margo.org\n%s symphony.machine\n%s harbor.machine\n' \
-      "${node_hosts}" "${mis_ip}" "${symphony_ip}" "${zot_ip}")"
+      "${cleaned_hosts}" "${mis_ip}" "${symphony_ip}" "${zot_ip}")"
+  else
+    updated_hosts="$(printf '%s mis.margo.org\n%s symphony.machine\n%s harbor.machine\n' \
+      "${mis_ip}" "${symphony_ip}" "${zot_ip}")"
+  fi
+
+  if [[ "${node_hosts}" != "${updated_hosts}" ]]; then
+    log "Patching CoreDNS NodeHosts with Margo host aliases (mis.margo.org=${mis_ip}, symphony.machine=${symphony_ip}, harbor.machine=${zot_ip})..."
     k3d_kubectl -n kube-system patch cm coredns --type merge \
       -p "$(jq -nc --arg nh "${updated_hosts}" '{data: {NodeHosts: $nh}}')" >/dev/null
     k3d_kubectl -n kube-system rollout restart deploy/coredns >/dev/null
@@ -720,7 +727,13 @@ EOF
 }
 
 detect_helm_enforce_cpuset() {
-  if docker exec "k3d-${IT_PROJECT_NAME}-server-0" sh -c 'grep -qw cpuset /sys/fs/cgroup/cgroup.controllers 2>/dev/null'; then
+  if docker exec "k3d-${IT_PROJECT_NAME}-server-0" sh -c '
+    grep -qw cpuset /sys/fs/cgroup/cgroup.controllers 2>/dev/null && (
+      grep -qw cpuset /sys/fs/cgroup/cgroup.subtree_control 2>/dev/null ||
+      grep -qw cpuset /sys/fs/cgroup/kubepods/cgroup.controllers 2>/dev/null ||
+      grep -qw cpuset /sys/fs/cgroup/kubepods.slice/cgroup.controllers 2>/dev/null
+    )
+  '; then
     HELM_ENFORCE_CPUSET=true
   else
     HELM_ENFORCE_CPUSET=false

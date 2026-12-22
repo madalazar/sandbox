@@ -4,7 +4,7 @@ WORKSPACE_ROOT ?= $(abspath $(CURDIR)/../../..)
 SYMPHONY_DIR   ?= $(WORKSPACE_ROOT)/symphony
 SYMPHONY_REF   ?=
 PROFILE        ?= ci-4cpu
-SUITES         ?= basic
+SUITES         ?= all
 
 .PHONY: it-build it-up it-down it-test it-logs it-validate-profile
 

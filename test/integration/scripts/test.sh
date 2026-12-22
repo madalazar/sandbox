@@ -9,7 +9,7 @@ if [[ -d "${IT_DIR}/.bin" ]]; then
 fi
 
 ENV_FILE="${ENV_FILE:-${IT_DIR}/run/env.json}"
-SUITES_RAW="${1:-${SUITES:-basic}}"
+SUITES_RAW="${1:-${SUITES:-all}}"
 
 log() { printf '[it-test] %s\n' "$*"; }
 die() { printf '[it-test] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -18,7 +18,7 @@ collect_logs_on_failure() {
   if [[ "${SKIP_LOGS_ON_FAIL:-0}" == "1" ]]; then
     return 0
   fi
-  if [[ -x "${SCRIPT_DIR}/logs.sh" || -f "${SCRIPT_DIR}/logs.sh" ]]; then
+  if [[ -f "${SCRIPT_DIR}/logs.sh" ]]; then
     log "Test failure detected — collecting diagnostics via scripts/logs.sh..."
     bash "${SCRIPT_DIR}/logs.sh" || printf '[it-test] WARNING: logs.sh exited non-zero\n' >&2
   fi
@@ -34,12 +34,20 @@ if ! jq -e 'type == "object"' "${ENV_FILE}" >/dev/null 2>&1; then
   die "Environment Descriptor is not valid JSON: ${ENV_FILE}"
 fi
 
-# Normalize comma- or space-separated suite list
+# Normalize comma- or space-separated suite list and expand 'all'
 SUITES_NORM="${SUITES_RAW//,/ }"
-read -r -a SUITE_LIST <<< "${SUITES_NORM}"
+read -r -a RAW_SUITE_LIST <<< "${SUITES_NORM}"
+SUITE_LIST=()
+for token in "${RAW_SUITE_LIST[@]}"; do
+  if [[ "${token}" == "all" ]]; then
+    SUITE_LIST+=(basic pinning cache)
+  else
+    SUITE_LIST+=("${token}")
+  fi
+done
 
 if [[ "${#SUITE_LIST[@]}" -eq 0 ]]; then
-  die "No test suites specified (set SUITES=basic|pinning|cache)"
+  die "No test suites specified (set SUITES=all|basic|pinning|cache)"
 fi
 
 PASSED_SUITES=()
