@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1
+
+ARG GOLANG_IMAGE=golang:1.25.10-bookworm
+ARG DIND_IMAGE=docker:27-dind
+
+FROM --platform=$BUILDPLATFORM ${GOLANG_IMAGE} AS pqos-builder
+
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+
+WORKDIR /src
+COPY go.mod ./
+COPY *.go ./
+
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -o /out/pqos .
+
+FROM ${DIND_IMAGE}
+
+RUN apk add --no-cache curl jq ca-certificates \
+    && mkdir -p /etc/margo-it /var/lib/fake-pqos
+
+COPY --from=pqos-builder /out/pqos /usr/local/bin/pqos
+RUN chmod 0755 /usr/local/bin/pqos

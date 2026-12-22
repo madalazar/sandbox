@@ -1,0 +1,75 @@
+networks:
+  margo-it:
+    name: ${IT_NETWORK_NAME:-margo-it}
+    driver: bridge
+
+volumes:
+  zot-data:
+
+services:
+  redis:
+    container_name: ${IT_PROJECT_NAME:-margo-it}-redis
+    image: ${REDIS_IMAGE:-redis:7.0.15}
+    networks:
+      - margo-it
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  mis:
+    container_name: ${IT_PROJECT_NAME:-margo-it}-mis
+    image: ${MIS_IMAGE:-margo-it/mis:local}
+    command: ["start", "--config", "/configuration.json"]
+    ports:
+      - "127.0.0.1:${IT_MIS_PORT:-9443}:9443"
+    volumes:
+      - ./run/pki/mis/certs:/certs:ro
+      - ./run/pki/mis/configuration.json:/configuration.json:ro
+    networks:
+      margo-it:
+        aliases:
+          - mis.margo.org
+
+  zot:
+    container_name: ${IT_PROJECT_NAME:-margo-it}-zot
+    image: ${ZOT_IMAGE:-ghcr.io/project-zot/zot:v2.1.2}
+    ports:
+      - "127.0.0.1:${IT_ZOT_PORT:-8443}:8443"
+    volumes:
+      - ./run/config/zot-config.json:/etc/zot/config.json:ro
+      - ./run/pki/zot:/certs:ro
+      - zot-data:/var/lib/registry
+    networks:
+      margo-it:
+        aliases:
+          - harbor.machine
+
+  symphony-api:
+    container_name: ${IT_PROJECT_NAME:-margo-it}-symphony-api
+    image: ${SYMPHONY_IMAGE:-margo-it/symphony-api:local}
+    depends_on:
+      redis:
+        condition: service_healthy
+      mis:
+        condition: service_started
+      zot:
+        condition: service_started
+    environment:
+      CONFIG: /symphony-api-margo.json
+      LOG_LEVEL: ${SYMPHONY_LOG_LEVEL:-Debug}
+      NO_PROXY: localhost,127.0.0.1,redis,mis,mis.margo.org,symphony.machine,harbor.machine,zot
+      no_proxy: localhost,127.0.0.1,redis,mis,mis.margo.org,symphony.machine,harbor.machine,zot
+    ports:
+      - "127.0.0.1:${IT_NBI_PORT:-8082}:8082"
+      - "127.0.0.1:${IT_SBI_PORT:-8084}:8084"
+    volumes:
+      - ./run/config/symphony-api-margo.json:/symphony-api-margo.json:ro
+      - ./run/pki/symphony/certificates:/certificates:ro
+      - ./run/pki/symphony/mis:/mis:ro
+      - ./run/pki/zot/ca.crt:/usr/local/share/ca-certificates/margo-it-zot.crt:ro
+    networks:
+      margo-it:
+        aliases:
+          - symphony.machine
