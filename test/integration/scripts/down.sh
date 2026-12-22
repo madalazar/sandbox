@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+IT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+# shellcheck source=../versions.env
+source "${IT_DIR}/versions.env"
+
+log() { printf '[it-down] %s\n' "$*"; }
+
+log "Tearing down Virtual Lane '${IT_PROJECT_NAME}'..."
+
+# 1. Stop and remove Docker Compose managed resources (ignore errors if already absent)
+if [[ -f "${IT_DIR}/docker-compose.manager.yaml" ]]; then
+  docker compose \
+    --env-file "${IT_DIR}/versions.env" \
+    -p "${IT_PROJECT_NAME}" \
+    -f "${IT_DIR}/docker-compose.manager.yaml" \
+    down -v --remove-orphans >/dev/null 2>&1 || true
+fi
+
+# 2. Force-remove any lingering containers belonging to margo-it (e.g. after partial/failed startup)
+lingering_containers="$(
+  {
+    docker ps -aq --filter "label=com.docker.compose.project=${IT_PROJECT_NAME}" 2>/dev/null || true
+    docker ps -aq --filter "name=^${IT_PROJECT_NAME}-" 2>/dev/null || true
+  } | sort -u
+)"
+if [[ -n "$lingering_containers" ]]; then
+  log "Removing lingering containers..."
+  # shellcheck disable=SC2086
+  docker rm -f $lingering_containers >/dev/null 2>&1 || true
+fi
+
+# 3. Remove any lingering volumes belonging to margo-it
+lingering_volumes="$(
+  {
+    docker volume ls -q --filter "label=com.docker.compose.project=${IT_PROJECT_NAME}" 2>/dev/null || true
+    docker volume ls -q --filter "name=^${IT_PROJECT_NAME}_" 2>/dev/null || true
+  } | sort -u
+)"
+if [[ -n "$lingering_volumes" ]]; then
+  log "Removing lingering volumes..."
+  # shellcheck disable=SC2086
+  docker volume rm -f $lingering_volumes >/dev/null 2>&1 || true
+fi
+
+# 4. Remove the margo-it Docker network if it still exists
+if docker network inspect "${IT_NETWORK_NAME}" >/dev/null 2>&1; then
+  log "Removing Docker network '${IT_NETWORK_NAME}'..."
+  docker network rm "${IT_NETWORK_NAME}" >/dev/null 2>&1 || true
+fi
+
+# 5. Remove untracked run/ state directory
+if [[ -d "${IT_DIR}/run" ]]; then
+  log "Removing ${IT_DIR}/run..."
+  rm -rf "${IT_DIR}/run"
+fi
+
+log "Teardown complete."

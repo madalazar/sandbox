@@ -1,0 +1,79 @@
+# syntax=docker/dockerfile:1
+
+ARG GOLANG_IMAGE=golang:1.25.10-bookworm
+ARG DEBIAN_RUNTIME_IMAGE=debian:bookworm-slim
+
+FROM --platform=$BUILDPLATFORM ${GOLANG_IMAGE} AS builder
+
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+ARG BUILDFLAG=azure
+
+WORKDIR /workspace
+
+# Copy module manifests first for layer caching.
+COPY --from=sandbox go.mod go.sum ./sandbox/
+COPY --from=symphony api/go.mod api/go.sum ./symphony/api/
+COPY --from=symphony coa/go.mod coa/go.sum ./symphony/coa/
+COPY --from=symphony packages/mage/go.mod packages/mage/go.sum ./symphony/packages/mage/
+
+# Synthesize go.work so local sandbox changes are compiled without mutating host files.
+RUN printf 'go 1.25.10\n\nuse (\n\t./sandbox\n\t./symphony/api\n\t./symphony/coa\n\t./symphony/packages/mage\n)\n' > /workspace/go.work
+
+# Copy source trees from named build contexts.
+COPY --from=sandbox non-standard ./sandbox/non-standard
+COPY --from=sandbox shared-lib ./sandbox/shared-lib
+COPY --from=sandbox standard ./sandbox/standard
+COPY --from=sandbox mis ./sandbox/mis
+COPY --from=symphony api ./symphony/api
+COPY --from=symphony coa ./symphony/coa
+COPY --from=symphony packages/mage ./symphony/packages/mage
+
+WORKDIR /workspace/symphony/api
+RUN mkdir -p /dist /extensions \
+    && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+       go build -tags "${BUILDFLAG}" -o /dist/symphony-api .
+
+FROM ${DEBIAN_RUNTIME_IMAGE}
+
+ARG TARGETARCH=amd64
+ARG ORAS_VERSION=1.1.0
+ARG HELM_VERSION=v3.16.2
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       ca-certificates \
+       curl \
+       jq \
+       openssl \
+       wget \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN wget -q -O /tmp/helm.tar.gz "https://get.helm.sh/helm-${HELM_VERSION}-linux-${TARGETARCH}.tar.gz" \
+    && tar -xzf /tmp/helm.tar.gz -C /tmp \
+    && mv "/tmp/linux-${TARGETARCH}/helm" /usr/local/bin/helm \
+    && chmod 0755 /usr/local/bin/helm \
+    && rm -rf /tmp/helm.tar.gz "/tmp/linux-${TARGETARCH}" \
+    && helm version --short
+
+RUN wget -q -O /tmp/oras.tar.gz "https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/oras_${ORAS_VERSION}_linux_${TARGETARCH}.tar.gz" \
+    && tar -xzf /tmp/oras.tar.gz -C /tmp oras \
+    && mv /tmp/oras /usr/local/bin/oras \
+    && chmod 0755 /usr/local/bin/oras \
+    && rm -f /tmp/oras.tar.gz \
+    && oras version
+
+WORKDIR /
+
+COPY --from=builder /dist/symphony-api /symphony-api
+COPY --from=builder /extensions /extensions
+COPY --from=symphony api/symphony-api.json /symphony-api.json
+COPY --from=symphony api/symphony-api-margo.json /symphony-api-margo.json
+
+EXPOSE 8082 8084
+
+ENV LOG_LEVEL=Debug
+ENV CONFIG=/symphony-api-margo.json
+ENV GOFAIL_HTTP="127.0.0.1:22381"
+
+CMD ["sh", "-c", "update-ca-certificates >/dev/null 2>&1 || true; exec /symphony-api -c \"$CONFIG\" -l \"$LOG_LEVEL\""]
