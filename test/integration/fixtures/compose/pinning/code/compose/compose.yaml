@@ -1,0 +1,8 @@
+services:
+  {{COMPONENT_NAME}}:
+    image: {{REGISTRY_ALIAS}}/library/busybox:1.36.1
+    command: ["sh", "-c", "trap 'exit 0' TERM INT; sleep infinity & wait"]
+    labels:
+      margo.it/suite: "pinning"
+      margo.it/component: "{{COMPONENT_NAME}}"
+      margo.it/run: "{{RUN_ID}}"
