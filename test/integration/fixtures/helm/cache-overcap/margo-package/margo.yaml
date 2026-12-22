@@ -1,0 +1,33 @@
+apiVersion: v1
+id: vl-cache-overcap-helm
+metadata:
+  name: Virtual Lane Cache Over-Capacity Helm
+  description: Synthetic busybox Helm negative fixture requesting 9216Ki exclusive L3 cache (exceeding ci-4cpu's 8 ways x 1024Ki = 8192Ki)
+  version: 0.1.0
+deploymentProfiles:
+  - type: helm
+    id: vl-cache-overcap-helm-profile
+    components:
+      - name: overcap-worker
+        properties:
+          repository: {{COMPONENT_OVERCAP_REPO}}
+          revision: {{COMPONENT_OVERCAP_REVISION}}
+          wait: false
+        deviceConstraints:
+          capacityRequirements:
+            cpu:
+              - name: overcap-worker
+                cores: 1
+                class: performance
+                type: isolated
+                architectures:
+                  - amd64
+            cache:
+              - level: L3
+                allocation: exclusive
+                size: 9216Ki
+    deviceConstraints:
+      capacityRequirements:
+        memory:
+          size: 64Mi
+        storage: 64Mi

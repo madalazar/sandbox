@@ -229,6 +229,11 @@ render_compose_agent_config() {
     "${COMPOSE_NODE_DIR}/docker-certs.d/harbor.machine:${IT_ZOT_PORT}" \
     "${FAKE_PQOS_DIR}"
 
+  # The Compose device agent runs with cap_drop: [ALL] (no CAP_DAC_OVERRIDE),
+  # so nsenter -t 1 -- pqos (uid 0) needs world-write permission to atomically
+  # create temp state files inside a host-user-owned bind-mounted directory.
+  chmod 0777 "${FAKE_PQOS_DIR}"
+
   cp "${ZOT_CA}" "${COMPOSE_NODE_DIR}/docker-certs.d/harbor.machine:${IT_ZOT_PORT}/ca.crt"
   chmod 644 "${COMPOSE_NODE_DIR}/docker-certs.d/harbor.machine:${IT_ZOT_PORT}/ca.crt"
 

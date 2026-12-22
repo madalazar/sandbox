@@ -1,0 +1,6 @@
+apiVersion: v2
+name: vl-cache-helm-{{COMPONENT_NAME}}
+description: Minimal synthetic busybox Helm chart for Virtual Lane exclusive L3 cache allocation tests
+type: application
+version: 0.1.0
+appVersion: "1.36.1"
