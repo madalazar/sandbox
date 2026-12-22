@@ -52,10 +52,13 @@ if docker network inspect "${IT_NETWORK_NAME}" >/dev/null 2>&1; then
   docker network rm "${IT_NETWORK_NAME}" >/dev/null 2>&1 || true
 fi
 
-# 5. Remove untracked run/ state directory
+# 5. Remove untracked run/ state directory (handle root-owned files from DinD/agent containers)
 if [[ -d "${IT_DIR}/run" ]]; then
   log "Removing ${IT_DIR}/run..."
-  rm -rf "${IT_DIR}/run"
+  if ! rm -rf "${IT_DIR}/run" 2>/dev/null; then
+    docker run --rm -v "${IT_DIR}/run:/cleanup" "${ALPINE_IMAGE}" sh -c 'rm -rf /cleanup/* /cleanup/.[!.]* /cleanup/..?*' >/dev/null 2>&1 || true
+    rm -rf "${IT_DIR}/run"
+  fi
 fi
 
 log "Teardown complete."

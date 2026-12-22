@@ -1,0 +1,26 @@
+apiVersion: v1
+id: vl-basic-compose
+metadata:
+  name: Virtual Lane Basic Compose
+  description: Minimal synthetic busybox Compose application for Virtual Lane basic lifecycle tests
+  version: 0.1.0
+deploymentProfiles:
+  - type: compose
+    id: vl-basic-compose-profile
+    components:
+      - name: basic-worker
+        properties:
+          repository: {{COMPONENT_REPO}}
+          revision: {{COMPONENT_REVISION}}
+          wait: false
+    deviceConstraints:
+      capacityRequirements:
+        cpu:
+          - cores: 1
+            class: performance
+            type: shared
+            architectures:
+              - amd64
+        memory:
+          size: 64Mi
+        storage: 64Mi

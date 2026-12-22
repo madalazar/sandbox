@@ -5,6 +5,7 @@ networks:
 
 volumes:
   zot-data:
+  compose-node-docker:
 
 services:
   redis:
@@ -73,3 +74,32 @@ services:
       margo-it:
         aliases:
           - symphony.machine
+
+  compose-node:
+    container_name: ${IT_PROJECT_NAME:-margo-it}-compose-node
+    image: ${COMPOSE_NODE_IMAGE:-margo-it/compose-node:local}
+    privileged: true
+    depends_on:
+      mis:
+        condition: service_started
+      zot:
+        condition: service_started
+      symphony-api:
+        condition: service_started
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+      NO_PROXY: localhost,127.0.0.1,redis,mis,mis.margo.org,symphony.machine,harbor.machine,zot
+      no_proxy: localhost,127.0.0.1,redis,mis,mis.margo.org,symphony.machine,harbor.machine,zot
+    ports:
+      - "127.0.0.1:${IT_COMPOSE_DOCKER_PORT:-23750}:2375"
+    volumes:
+      - compose-node-docker:/var/lib/docker
+      - ./run/compose-node/docker-certs.d:/etc/docker/certs.d:ro
+      - ./run/pki/zot/ca.crt:/usr/local/share/ca-certificates/margo-it-zot.crt:ro
+      - ./run/compose-node/config/host-topology.json:/etc/margo-it/host-topology.json:ro
+      - ./run/fake-pqos:/var/lib/fake-pqos
+      - ../../docker-compose/docker-compose.yaml:/opt/margo-agent/docker-compose.yaml:ro
+      - ./run/compose-node/config:/opt/margo-agent/config
+      - ./run/compose-node/data:/opt/margo-agent/data
+    networks:
+      - margo-it
